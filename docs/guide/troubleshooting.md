@@ -210,6 +210,18 @@ mcpsm tools enable <server-name> --all
 lsof -i :8851
 ```
 
+### OAuth provider runs on another host
+
+mcpsm only trusts OAuth endpoints found on the MCP server's own origin, because the server chooses where discovery points. Providers such as Google or Auth0 publish their authorization server on a different host, and that discovery is refused until you pin the provider.
+
+Pin it when you trust it:
+
+```bash
+mcpsm edit my-server --auth-server https://accounts.google.com
+```
+
+With a pinned issuer, endpoints may sit on another host as long as the pinned issuer names them over https. Without a pin, endpoints must stay on the MCP server's origin.
+
 ### Token expired
 
 ```bash

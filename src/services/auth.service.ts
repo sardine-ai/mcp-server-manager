@@ -27,6 +27,7 @@ import type {
   RemoteServer,
 } from "../types/index.js";
 import { createLogger } from "../shared/logger.js";
+import { isSafeAuthUrl, sameOrigin } from "../shared/validators.js";
 import { renderCallbackPage } from "./auth-callback.html.js";
 import {
   applyPrivateMode,
@@ -82,6 +83,31 @@ export function sameResourceUrl(a: string, b: string): boolean {
     }
   };
   return normalize(a) === normalize(b);
+}
+
+/**
+ * Every endpoint the flow calls must be https (or loopback). Endpoints discovered from
+ * the resource server must also stay on the issuer's origin. Only a pinned issuer may
+ * name endpoints on another host: the user trusted it, and issuers such as Google publish
+ * their token endpoint away from the issuer host.
+ */
+function hasTrustedEndpoints(
+  metadata: AuthServerMetadata,
+  authServerUrl: string,
+  allowOtherOrigins: boolean
+): boolean {
+  const endpoints = [
+    metadata.authorization_endpoint,
+    metadata.token_endpoint,
+    metadata.registration_endpoint,
+  ].filter((endpoint) => endpoint != null && endpoint !== "");
+
+  return endpoints.every(
+    (endpoint) =>
+      typeof endpoint === "string" &&
+      isSafeAuthUrl(endpoint) &&
+      (allowOtherOrigins || sameOrigin(endpoint, authServerUrl))
+  );
 }
 
 export class AuthService {
@@ -335,9 +361,12 @@ export class AuthService {
     try {
       let url: string;
 
-      if (metadataUrl) {
+      if (metadataUrl && isSafeAuthUrl(metadataUrl) && sameOrigin(metadataUrl, serverUrl)) {
         url = metadataUrl;
       } else {
+        if (metadataUrl) {
+          log.warn(`Ignoring resource metadata URL outside the MCP server origin: ${metadataUrl}`);
+        }
         // Try well-known URI as per RFC 9728
         const serverUri = new URL(serverUrl);
         const pathPrefix = serverUri.pathname !== "/" ? serverUri.pathname : "";
@@ -349,6 +378,7 @@ export class AuthService {
       const response = await fetch(url, {
         method: "GET",
         headers: { Accept: "application/json" },
+        redirect: "error",
       });
 
       if (!response.ok) {
@@ -365,7 +395,15 @@ export class AuthService {
   }
 
   /** Fetch authorization server metadata (RFC 8414) */
-  async fetchAuthServerMetadata(authServerUrl: string): Promise<AuthServerMetadata | null> {
+  async fetchAuthServerMetadata(
+    authServerUrl: string,
+    pinned = false
+  ): Promise<AuthServerMetadata | null> {
+    if (!isSafeAuthUrl(authServerUrl)) {
+      log.warn(`Refusing to fetch auth server metadata over an unsafe URL: ${authServerUrl}`);
+      return null;
+    }
+
     try {
       const serverUri = new URL(authServerUrl);
 
@@ -383,11 +421,16 @@ export class AuthService {
           const response = await fetch(url, {
             method: "GET",
             headers: { Accept: "application/json" },
+            redirect: "error",
           });
 
           if (response.ok) {
             const metadata = (await response.json()) as AuthServerMetadata;
             if (metadata.authorization_endpoint && metadata.token_endpoint) {
+              if (!hasTrustedEndpoints(metadata, authServerUrl, pinned)) {
+                log.warn(`Ignoring auth server metadata with endpoints outside ${authServerUrl}`);
+                continue;
+              }
               log.debug("Found auth server metadata at:", url);
               return metadata;
             }
@@ -419,24 +462,41 @@ export class AuthService {
         authRequirements?.resourceMetadataUrl
       );
 
-      let authServerUrl: string | undefined;
-
-      if (resourceMetadata?.authorization_servers?.length) {
-        authServerUrl = resourceMetadata.authorization_servers[0];
-      } else if (server.oauth?.authServerUrl) {
-        authServerUrl = server.oauth.authServerUrl;
-      } else {
-        // Fall back to using the server's URL as the auth server
-        const serverUri = new URL(server.url);
-        authServerUrl = serverUri.origin;
-      }
-
-      if (!authServerUrl) {
-        log.debug("No authorization server URL found for server:", server.id);
+      const configured = server.oauth?.authServerUrl;
+      if (configured && !isSafeAuthUrl(configured)) {
+        // A pin that cannot be trusted must fail rather than hand discovery back to
+        // the resource server, which would quietly move the credentials elsewhere
+        log.warn(`Refusing unsafe oauth.authServerUrl for ${server.id}: ${configured}`);
         return null;
       }
 
-      const metadata = await this.fetchAuthServerMetadata(authServerUrl);
+      // Protected resource metadata only counts when it stays on the MCP server's own
+      // origin. Anything else could point discovery at a host that receives the tokens.
+      const advertisedUrls = resourceMetadata?.authorization_servers ?? [];
+      const advertised = advertisedUrls.find(
+        (url) => isSafeAuthUrl(url) && sameOrigin(url, server.url)
+      );
+      if (!configured && advertisedUrls.length > 0 && !advertised) {
+        log.warn(`Ignoring authorization servers outside the MCP server origin for ${server.id}`);
+      }
+
+      const pinned = Boolean(configured);
+      let authServerUrl = configured ?? advertised;
+
+      if (!authServerUrl) {
+        // Fall back to using the server's URL as the auth server
+        const serverUri = new URL(server.url);
+        if (isSafeAuthUrl(serverUri.origin)) {
+          authServerUrl = serverUri.origin;
+        }
+      }
+
+      if (!authServerUrl) {
+        log.warn(`No safe authorization server found for ${server.id}`);
+        return null;
+      }
+
+      const metadata = await this.fetchAuthServerMetadata(authServerUrl, pinned);
       if (!metadata) {
         log.debug("Could not fetch auth server metadata for:", authServerUrl);
         return null;
@@ -474,6 +534,7 @@ export class AuthService {
           Accept: "application/json",
         },
         body: JSON.stringify(request),
+        redirect: "error",
       });
 
       if (!response.ok) {
@@ -654,6 +715,7 @@ export class AuthService {
           Accept: "application/json",
         },
         body: tokenParams.toString(),
+        redirect: "error",
       });
 
       if (!response.ok) {
@@ -945,6 +1007,13 @@ export class AuthService {
       return null;
     }
 
+    if (stored.resourceUrl && !sameResourceUrl(stored.resourceUrl, server.url)) {
+      log.warn(
+        `Skipping OAuth refresh for ${server.id}: credentials were issued for ${stored.resourceUrl}, server is now ${server.url}`
+      );
+      return null;
+    }
+
     const tokenBeforeRefresh = this.getStoredToken(server.id);
     if (!tokenBeforeRefresh) {
       log.debug(
@@ -983,6 +1052,7 @@ export class AuthService {
           Accept: "application/json",
         },
         body: params.toString(),
+        redirect: "error",
       });
 
       if (!response.ok) {

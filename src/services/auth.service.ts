@@ -473,36 +473,36 @@ export class AuthService {
       // Protected resource metadata only counts when it stays on the MCP server's own
       // origin. Anything else could point discovery at a host that receives the tokens.
       const advertisedUrls = resourceMetadata?.authorization_servers ?? [];
-      const advertised = advertisedUrls.find(
+      const advertised = advertisedUrls.filter(
         (url) => isSafeAuthUrl(url) && sameOrigin(url, server.url)
       );
-      if (!configured && advertisedUrls.length > 0 && !advertised) {
+      if (!configured && advertisedUrls.length > 0 && advertised.length === 0) {
         log.warn(`Ignoring authorization servers outside the MCP server origin for ${server.id}`);
       }
 
       const pinned = Boolean(configured);
-      let authServerUrl = configured ?? advertised;
+      const authServerUrls = configured ? [configured] : advertised;
 
-      if (!authServerUrl) {
+      if (authServerUrls.length === 0) {
         // Fall back to using the server's URL as the auth server
         const serverUri = new URL(server.url);
         if (isSafeAuthUrl(serverUri.origin)) {
-          authServerUrl = serverUri.origin;
+          authServerUrls.push(serverUri.origin);
         }
       }
 
-      if (!authServerUrl) {
+      if (authServerUrls.length === 0) {
         log.warn(`No safe authorization server found for ${server.id}`);
         return null;
       }
 
-      const metadata = await this.fetchAuthServerMetadata(authServerUrl, pinned);
-      if (!metadata) {
+      for (const authServerUrl of authServerUrls) {
+        const metadata = await this.fetchAuthServerMetadata(authServerUrl, pinned);
+        if (metadata) return { metadata, resourceMetadata: resourceMetadata || undefined };
         log.debug("Could not fetch auth server metadata for:", authServerUrl);
-        return null;
       }
 
-      return { metadata, resourceMetadata: resourceMetadata || undefined };
+      return null;
     } catch (error) {
       log.debug("Error discovering auth server:", error);
       return null;

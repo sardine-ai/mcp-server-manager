@@ -31,4 +31,25 @@ describe("KiroStrategy", () => {
       headers: { "x-mcpsm-gateway-token": "gateway-token" },
     });
   });
+
+  it("keeps custom headers when replacing the gateway token", () => {
+    const updated = new KiroStrategy().addGateway(
+      {
+        mcpServers: {
+          mcpsm: {
+            url: "http://localhost:8850/mcp",
+            headers: { "x-extra": "1", "x-mcpsm-gateway-token": "old" },
+          },
+        },
+      },
+      8851,
+      undefined,
+      { token: "new-token", configDir: "/tmp/mcpsm" }
+    );
+
+    expect(updated.mcpServers?.mcpsm).toEqual({
+      url: "http://localhost:8851/mcp",
+      headers: { "x-extra": "1", "x-mcpsm-gateway-token": "new-token" },
+    });
+  });
 });

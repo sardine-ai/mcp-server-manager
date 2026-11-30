@@ -265,6 +265,9 @@ export abstract class BaseClientStrategy implements IClientStrategy {
     const env = { ...keptEnv, ...gatewayConfig.env };
     const environment = { ...keptEnvironment, ...gatewayConfig.environment };
     const entry: ClientServerConfig = { ...options, ...gatewayConfig };
+    if (options.headers || gatewayConfig.headers) {
+      entry.headers = { ...options.headers, ...gatewayConfig.headers };
+    }
     if (Object.keys(env).length > 0) entry.env = env;
     else delete entry.env;
     if (Object.keys(environment).length > 0) entry.environment = environment;

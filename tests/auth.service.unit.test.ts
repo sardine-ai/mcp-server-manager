@@ -260,6 +260,24 @@ describe("AuthService unit coverage", () => {
     expect(fetchAuth).toHaveBeenCalledWith("https://api.test/tenant", false);
   });
 
+  it("tries the next advertised issuer when metadata is unavailable", async () => {
+    vi.spyOn(service, "fetchProtectedResourceMetadata").mockResolvedValue({
+      resource: "https://api.test",
+      authorization_servers: ["https://api.test/first", "https://api.test/second"],
+    });
+    const fetchAuth = vi
+      .spyOn(service, "fetchAuthServerMetadata")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(AUTH_METADATA);
+
+    await expect(service.discoverAuthServer(remoteServer())).resolves.toMatchObject({
+      metadata: AUTH_METADATA,
+    });
+    expect(fetchAuth).toHaveBeenCalledTimes(2);
+    expect(fetchAuth).toHaveBeenNthCalledWith(1, "https://api.test/first", false);
+    expect(fetchAuth).toHaveBeenNthCalledWith(2, "https://api.test/second", false);
+  });
+
   it("fails instead of falling back when the pinned issuer is unsafe", async () => {
     vi.spyOn(service, "fetchProtectedResourceMetadata").mockResolvedValue({
       resource: "https://api.test",

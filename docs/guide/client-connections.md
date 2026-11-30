@@ -178,7 +178,20 @@ When you connect a client, mcpsm adds this to the client's MCP server config:
 
 The `PORT` matches your current gateway port setting (default: 8850).
 
+When the config dir is not the default `~/.mcp-manager` (because `MCP_MANAGER_CONFIG_DIR` is set), the entry also gets an `env` with that path, so the bridge can find the token.
+
 For Zed, mcpsm adds a `context_servers.mcpsm` entry that points to `http://localhost:PORT/mcp`.
+
+### Gateway Token
+
+The gateway only accepts requests that carry this machine's token. mcpsm creates it on the first start, at `~/.mcp-manager/gateway-token.json` (readable only by you), and writes it into each connected client:
+
+- Clients started through `mcpsm bridge` (Claude Desktop, Cursor, Windsurf, VS Code, Claude Code, Codex, Gemini, Antigravity, OpenCode) read the token from the config dir when they start.
+- Kiro and Zed connect by URL, so the token is stored as a header (`x-mcpsm-gateway-token`) in their config.
+
+Upgrading to a version with the token needs no action: the first gateway start rewrites connected clients. Any client that could not be written is reported as a warning, and `mcpsm clients connect <client>` fixes it.
+
+The token is per machine. Do not commit a project client config that contains it (`.cursor/mcp.json`, `.zed/settings.json`, `.kiro/settings/mcp.json`), and reconnect that client instead.
 
 ### What Stays Intact
 
@@ -300,6 +313,13 @@ If clients can't connect to the gateway:
 2. Verify the port matches what's in your client config
 3. Test with `mcpsm doctor`
 
+### Requests Rejected (401)
+
+A client shows an unauthorized error: its gateway token is missing or stale.
+
+1. Start the gateway: `mcpsm daemon start`
+2. Reconnect the client: `mcpsm clients connect <client>`
+
 ## Advanced: Manual Configuration
 
 If you prefer to edit the config manually:
@@ -315,7 +335,8 @@ If you prefer to edit the config manually:
    }
    ```
 3. Adjust the port if needed (default is 8850)
-4. Save and restart the client
+4. Give the entry the token from `~/.mcp-manager/gateway-token.json`: start the gateway once if it does not exist yet. A bridge entry reads it through `env: { "MCP_MANAGER_CONFIG_DIR": "..." }` when the config dir is not `~/.mcp-manager`; a URL entry needs it as `headers: { "x-mcpsm-gateway-token": "..." }`
+5. Save and restart the client
 
 ## Port Changes and Client Updates
 

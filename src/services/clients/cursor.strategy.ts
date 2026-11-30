@@ -9,6 +9,7 @@ import type {
   ClientMetadata,
   ClientCapabilities,
   ClientPlatformPaths,
+  GatewayClientAuth,
 } from "../../types/client-strategy.types.js";
 import type { ClientServerConfig } from "../../types/index.js";
 
@@ -47,8 +48,12 @@ export class CursorStrategy extends JsonClientStrategy {
   };
 
   // Cursor expands ${workspaceFolder}; the bridge falls back to its cwd when it is not a project
-  buildGatewayConfig(port: number, profileId?: string): ClientServerConfig {
-    const bridge = this.buildBridgeConfig(port, profileId);
+  buildGatewayConfig(
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientServerConfig {
+    const bridge = this.buildBridgeConfig(port, profileId, auth);
     return { ...bridge, args: [...bridge.args, "--cwd", "${workspaceFolder}"] };
   }
 }

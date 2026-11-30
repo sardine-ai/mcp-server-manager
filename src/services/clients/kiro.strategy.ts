@@ -8,8 +8,10 @@ import type {
   ClientMetadata,
   ClientCapabilities,
   ClientPlatformPaths,
+  GatewayClientAuth,
 } from "../../types/client-strategy.types.js";
 import type { ClientServerConfig } from "../../types/index.js";
+import { GATEWAY_TOKEN_HEADER } from "../gateway-token.service.js";
 
 export class KiroStrategy extends JsonClientStrategy {
   readonly metadata: ClientMetadata = {
@@ -38,10 +40,15 @@ export class KiroStrategy extends JsonClientStrategy {
     },
   };
 
-  buildGatewayConfig(port: number, profileId?: string): ClientServerConfig {
+  buildGatewayConfig(
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientServerConfig {
     const mcpPath = profileId ? `/mcp/${profileId}` : "/mcp";
     return {
       url: `http://localhost:${port}${mcpPath}`,
+      ...(auth ? { headers: { [GATEWAY_TOKEN_HEADER]: auth.token } } : {}),
     };
   }
 }

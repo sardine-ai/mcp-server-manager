@@ -4,7 +4,7 @@ vi.mock("../src/services/config.service.js", () => ({
   getConfigService: () => ({ getPort: () => 8850 }),
 }));
 
-import { resolveGatewayUrl } from "../src/cli/commands/bridge.cmd.js";
+import { buildBridgeHeaders, resolveGatewayUrl } from "../src/cli/commands/bridge.cmd.js";
 import { commandRunsMcpsmDaemon } from "../src/services/daemon.service.js";
 
 describe("bridge gateway URL", () => {
@@ -41,6 +41,16 @@ describe("bridge gateway URL", () => {
       `/mcp/${longId}`
     );
     expect(resolveGatewayUrl("http://localhost:8850/mcp/work/").pathname).toBe("/mcp/work");
+  });
+});
+
+describe("bridge request headers", () => {
+  it("sends the gateway token and the project folder", () => {
+    expect(buildBridgeHeaders("/work/a b", "gateway-token")).toEqual({
+      "x-mcpsm-project-dir": encodeURIComponent("/work/a b"),
+      "x-mcpsm-gateway-token": "gateway-token",
+    });
+    expect(buildBridgeHeaders()).toEqual({});
   });
 });
 

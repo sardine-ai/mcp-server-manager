@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../src/services/config.service.js", () => ({ getConfigService: () => mocks.config }));
 vi.mock("../src/services/auth.service.js", () => ({ getAuthService: () => mocks.auth }));
 vi.mock("../src/services/profile.service.js", () => ({ getProfileService: () => mocks.profiles }));
+vi.mock("../src/services/gateway-token.service.js", () => ({
+  GATEWAY_TOKEN_HEADER: "x-mcpsm-gateway-token",
+  ensureGatewayToken: () => ({ token: "test-token", created: false }),
+  gatewayTokensMatch: (provided: string, expected: string) => provided === expected,
+}));
 
 import {
   getGatewayStatus,

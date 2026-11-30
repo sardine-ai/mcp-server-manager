@@ -14,6 +14,7 @@ import {
   PROJECT_DIR_HEADER,
   resolveProjectDir,
 } from "../../services/gateway.service.js";
+import { GATEWAY_TOKEN_HEADER, readGatewayToken } from "../../services/gateway-token.service.js";
 
 /**
  * The target only names the profile and port to serve; the host always comes from the bridge.
@@ -44,17 +45,29 @@ function parseBridgeTarget(target: string): { profileId?: string; port: number }
   return { profileId: match[1], port: Number(url.port) };
 }
 
+/** Headers the bridge sends: which folder it runs in, and the token the gateway requires. */
+export function buildBridgeHeaders(projectDir?: string, token?: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (projectDir) headers[PROJECT_DIR_HEADER] = encodeURIComponent(projectDir);
+  if (token) headers[GATEWAY_TOKEN_HEADER] = token;
+  return headers;
+}
+
 // ponytail: no re-initialize if the daemon restarts mid-session; the client restarts the server.
 export async function runBridge(target?: string, projectDir?: string): Promise<void> {
   // stdout carries JSON-RPC; keep stray logs off it
   console.log = console.error;
 
   const url = resolveGatewayUrl(target);
-  const headers = projectDir ? { [PROJECT_DIR_HEADER]: encodeURIComponent(projectDir) } : undefined;
-  const upstream = new StreamableHTTPClientTransport(
-    url,
-    headers ? { requestInit: { headers } } : {}
-  );
+  const token = readGatewayToken();
+  if (!token) {
+    throw new Error(
+      "No gateway token found. Start the gateway with `mcpsm daemon start`, then reconnect this client with `mcpsm clients connect`."
+    );
+  }
+  const upstream = new StreamableHTTPClientTransport(url, {
+    requestInit: { headers: buildBridgeHeaders(projectDir, token) },
+  });
   const local = new StdioServerTransport();
 
   local.onmessage = (message): void => {

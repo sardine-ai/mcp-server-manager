@@ -31,6 +31,7 @@ const clientMocks = vi.hoisted(() => {
     getClientStrategy: vi.fn((clientId: ClientId) => (clientId === "mock" ? strategy : null)),
     getRegisteredClientIds: vi.fn(() => ["mock", "missing"]),
     clearStrategyCache: vi.fn(),
+    gatewayAuth: { token: "gateway-token", configDir: "/tmp/mcpsm-config" },
   };
 });
 
@@ -64,6 +65,10 @@ vi.mock("../src/services/config.service.js", () => ({
 vi.mock("../src/services/profile.service.js", () => ({
   getProfileService: (): typeof profileServiceMocks.profileService =>
     profileServiceMocks.profileService,
+}));
+
+vi.mock("../src/services/client-config-sync.service.js", () => ({
+  currentGatewayAuth: () => clientMocks.gatewayAuth,
 }));
 
 vi.mock("child_process", () => ({
@@ -170,7 +175,7 @@ describe("ClientService facade", () => {
       error: "Unknown client",
     });
     expect(service.connectClient("mock" as ClientId, "dev")).toEqual({ success: true });
-    expect(mockStrategy().connect).toHaveBeenCalledWith(8850, "dev");
+    expect(mockStrategy().connect).toHaveBeenCalledWith(8850, "dev", clientMocks.gatewayAuth);
 
     expect(service.disconnectClient("missing" as ClientId)).toEqual({
       success: false,
@@ -189,8 +194,8 @@ describe("ClientService facade", () => {
       succeeded: ["dev"],
       failed: [{ id: "prod", error: "denied" }],
     });
-    expect(mockStrategy().connect).toHaveBeenCalledWith(8850, "dev");
-    expect(mockStrategy().connect).toHaveBeenCalledWith(8850, "prod");
+    expect(mockStrategy().connect).toHaveBeenCalledWith(8850, "dev", clientMocks.gatewayAuth);
+    expect(mockStrategy().connect).toHaveBeenCalledWith(8850, "prod", clientMocks.gatewayAuth);
     expect(service.connectAllProfiles("missing" as ClientId)).toEqual({
       succeeded: [],
       failed: [{ id: "*", error: "Unknown client" }],

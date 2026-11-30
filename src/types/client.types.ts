@@ -58,6 +58,8 @@ export interface ClientServerConfig {
   type?: string;
   url?: string;
   env?: Record<string, string>;
+  environment?: Record<string, string>; // OpenCode spells env this way
+  headers?: Record<string, string>; // Clients that connect by URL can send auth headers
 }
 
 /** Client MCP configuration */

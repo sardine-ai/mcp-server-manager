@@ -11,6 +11,7 @@ import type {
   ClientMetadata,
   ClientCapabilities,
   ClientPlatformPaths,
+  GatewayClientAuth,
 } from "../../types/client-strategy.types.js";
 import type {
   Platform,
@@ -24,6 +25,16 @@ import { fileURLToPath } from "url";
 
 /** The installed CLI script (bin/cli.js), from src/ or dist/services/clients */
 export const CLI_SCRIPT = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
+
+/** Env var the bridge reads its config dir (and the gateway token in it) from. */
+export const BRIDGE_CONFIG_DIR_ENV = "MCP_MANAGER_CONFIG_DIR";
+
+/** Config dir a bridge finds by itself; only a different one has to be written down. */
+export function bridgeConfigDir(auth?: GatewayClientAuth): string | undefined {
+  if (!auth) return undefined;
+  const defaultDir = path.join(process.env.HOME || process.env.USERPROFILE || "", ".mcp-manager");
+  return auth.configDir === defaultDir ? undefined : auth.configDir;
+}
 
 /**
  * Abstract base class for all client strategies
@@ -181,12 +192,15 @@ export abstract class BaseClientStrategy implements IClientStrategy {
    */
   protected buildBridgeConfig(
     port: number,
-    profileId?: string
-  ): { command: string; args: string[] } {
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): { command: string; args: string[]; env?: Record<string, string> } {
     const mcpPath = profileId ? `/mcp/${profileId}` : "/mcp";
+    const configDir = bridgeConfigDir(auth);
     return {
       command: this.findNode(),
       args: [CLI_SCRIPT, "bridge", `http://localhost:${port}${mcpPath}`],
+      ...(configDir ? { env: { [BRIDGE_CONFIG_DIR_ENV]: configDir } } : {}),
     };
   }
 
@@ -199,8 +213,12 @@ export abstract class BaseClientStrategy implements IClientStrategy {
     return process.execPath;
   }
 
-  buildGatewayConfig(port: number, profileId?: string): ClientServerConfig {
-    return this.buildBridgeConfig(port, profileId);
+  buildGatewayConfig(
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientServerConfig {
+    return this.buildBridgeConfig(port, profileId, auth);
   }
 
   protected getGatewayKey(profileId?: string): string {
@@ -225,16 +243,34 @@ export abstract class BaseClientStrategy implements IClientStrategy {
     );
   }
 
-  addGateway(config: ClientMcpConfig, port: number, profileId?: string): ClientMcpConfig {
+  addGateway(
+    config: ClientMcpConfig,
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientMcpConfig {
     const servers = this.getServersFromConfig(config) || {};
-    const gatewayConfig = this.buildGatewayConfig(port, profileId);
     const key = this.getGatewayKey(profileId);
+    const gatewayConfig = this.buildGatewayConfig(port, profileId, auth);
     const options = { ...servers[key] };
     delete options.command;
     delete options.args;
     delete options.type;
     delete options.url;
-    return this.setServersInConfig(config, { ...servers, [key]: { ...options, ...gatewayConfig } });
+
+    // A config dir written by an earlier connect is replaced, never kept alongside a new one
+    const { [BRIDGE_CONFIG_DIR_ENV]: _envApplied, ...keptEnv } = options.env ?? {};
+    const { [BRIDGE_CONFIG_DIR_ENV]: _environmentApplied, ...keptEnvironment } =
+      options.environment ?? {};
+    const env = { ...keptEnv, ...gatewayConfig.env };
+    const environment = { ...keptEnvironment, ...gatewayConfig.environment };
+    const entry: ClientServerConfig = { ...options, ...gatewayConfig };
+    if (Object.keys(env).length > 0) entry.env = env;
+    else delete entry.env;
+    if (Object.keys(environment).length > 0) entry.environment = environment;
+    else delete entry.environment;
+
+    return this.setServersInConfig(config, { ...servers, [key]: entry });
   }
 
   removeGateway(config: ClientMcpConfig, profileId?: string): ClientMcpConfig {
@@ -248,7 +284,7 @@ export abstract class BaseClientStrategy implements IClientStrategy {
 
   // === High-Level Operations ===
 
-  connect(port: number, profileId?: string): OperationResult {
+  connect(port: number, profileId?: string, auth?: GatewayClientAuth): OperationResult {
     const platform = this.getPlatform();
 
     if (this.projectDir && !this.paths.project) {
@@ -262,7 +298,7 @@ export abstract class BaseClientStrategy implements IClientStrategy {
     try {
       const existingConfig = this.readConfigForUpdate();
       let config = existingConfig || {};
-      config = this.addGateway(config, port, profileId);
+      config = this.addGateway(config, port, profileId, auth);
 
       const success = this.writeConfig(config);
       return {

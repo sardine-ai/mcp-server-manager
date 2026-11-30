@@ -18,6 +18,7 @@ import { getConfigService } from "./config.service.js";
 import { ProjectConnectionsService } from "./project-connections.service.js";
 import { getProfileService } from "./profile.service.js";
 import { getClientStrategy, getRegisteredClientIds, clearStrategyCache } from "./clients/index.js";
+import { currentGatewayAuth } from "./client-config-sync.service.js";
 
 /** Client service class */
 export class ClientService {
@@ -134,7 +135,11 @@ export class ClientService {
     const configService = getConfigService();
     const port = configService.getPort();
 
-    return this.updateProjectRegistration(clientId, strategy.connect(port, profileId));
+    // Read only: the token is created by the gateway, which then rewrites connected clients
+    return this.updateProjectRegistration(
+      clientId,
+      strategy.connect(port, profileId, currentGatewayAuth())
+    );
   }
 
   /** Disconnect servers from a specific client (remove our servers from client config) */
@@ -160,6 +165,7 @@ export class ClientService {
 
     const configService = getConfigService();
     const port = configService.getPort();
+    const auth = currentGatewayAuth();
     const profileService = getProfileService();
     const profiles = profileService.list();
 
@@ -168,7 +174,7 @@ export class ClientService {
     const warnings: string[] = [];
 
     for (const profile of profiles) {
-      const result = strategy.connect(port, profile.id);
+      const result = strategy.connect(port, profile.id, auth);
       warnings.push(...(result.warnings || []));
       if (result.success) {
         succeeded.push(profile.id);

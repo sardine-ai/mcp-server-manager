@@ -29,6 +29,12 @@ import { getAuthService } from "./auth.service.js";
 import { getEnvironmentService } from "./environment.service.js";
 import { getProfileService } from "./profile.service.js";
 import { getAllowedOrigins } from "./settings.service.js";
+import {
+  GATEWAY_TOKEN_HEADER,
+  ensureGatewayToken,
+  gatewayTokensMatch,
+} from "./gateway-token.service.js";
+import { ensureGatewayAuth } from "./gateway-auth.service.js";
 import { createTransportAuthProvider } from "./oauth-transport.provider.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -130,6 +136,7 @@ interface ProjectEntry {
 interface GatewayState {
   running: boolean;
   port: number;
+  authToken: string; // every /mcp request must carry this token
   httpServer: HttpServer | null;
   activeSessions: Map<string, SessionEntry>;
   connectedServers: Map<string, ConnectedServer>;
@@ -144,6 +151,7 @@ interface GatewayState {
 const createGatewayState = (): GatewayState => ({
   running: false,
   port: 8850,
+  authToken: "",
   httpServer: null,
   activeSessions: new Map(),
   connectedServers: new Map(),
@@ -716,6 +724,9 @@ export async function startGateway(
   logger.info(`Starting MCP Gateway on port ${port}...`);
 
   try {
+    // Without a token the gateway would serve every local process, so a failed write aborts
+    gatewayState.authToken = ensureGatewayToken().token;
+
     // Get enabled servers
     let localServers = configService.getLocalServers();
     let remoteServers = configService.getRemoteServers();
@@ -814,7 +825,7 @@ export async function startGateway(
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         res.setHeader(
           "Access-Control-Allow-Headers",
-          "Content-Type, mcp-session-id, mcp-protocol-version"
+          `Content-Type, mcp-session-id, mcp-protocol-version, ${GATEWAY_TOKEN_HEADER}`
         );
         res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
       }
@@ -854,6 +865,17 @@ export async function startGateway(
 
       if (mcpMatch) {
         const profileId = mcpMatch[1] || "default";
+
+        // Checked before the profile lookup so profile ids cannot be guessed either
+        const providedToken = req.headers[GATEWAY_TOKEN_HEADER];
+        if (
+          typeof providedToken !== "string" ||
+          !gatewayTokensMatch(providedToken, gatewayState.authToken)
+        ) {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Unauthorized" }));
+          return;
+        }
 
         // Validate profile exists when specified
         if (profileId && !gatewayState.profileViews.has(profileId)) {
@@ -1330,6 +1352,10 @@ export async function runGatewayForeground(
 ): Promise<void> {
   const signals = registerForegroundSignals();
   options?.onSignalsReady?.();
+
+  // Clients set up before the token existed are rewritten here; a failure only warns,
+  // because the gateway must still start for the clients that are already correct
+  for (const warning of ensureGatewayAuth()) console.error(`Warning: ${warning}`);
 
   const result = await startGateway(selectedServerIds);
 

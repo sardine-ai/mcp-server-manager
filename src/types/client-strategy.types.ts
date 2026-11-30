@@ -24,6 +24,16 @@ export type ConfigFormat = "json" | "toml";
 export type GatewayType = "stdio" | "url-only";
 
 /**
+ * What a client needs to reach an authenticated gateway. `configDir` is written into
+ * the bridge entry so it can find the token file even when a desktop app starts it
+ * without inheriting the user's environment.
+ */
+export interface GatewayClientAuth {
+  token: string;
+  configDir: string;
+}
+
+/**
  * Client capability flags
  */
 export interface ClientCapabilities {
@@ -124,7 +134,11 @@ export interface IClientStrategy {
   /**
    * Build the gateway server configuration for this client
    */
-  buildGatewayConfig(port: number, profileId?: string): ClientServerConfig;
+  buildGatewayConfig(
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientServerConfig;
 
   /**
    * Check if the gateway is present in the config
@@ -134,7 +148,12 @@ export interface IClientStrategy {
   /**
    * Add the gateway to the configuration
    */
-  addGateway(config: ClientMcpConfig, port: number, profileId?: string): ClientMcpConfig;
+  addGateway(
+    config: ClientMcpConfig,
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientMcpConfig;
 
   /**
    * Remove the gateway from the configuration
@@ -146,7 +165,7 @@ export interface IClientStrategy {
   /**
    * Connect the client to MCPSM
    */
-  connect(port: number, profileId?: string): OperationResult;
+  connect(port: number, profileId?: string, auth?: GatewayClientAuth): OperationResult;
 
   /**
    * Disconnect the client from MCPSM

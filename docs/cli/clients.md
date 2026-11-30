@@ -119,8 +119,9 @@ mcpsm clients connect windsurf
 
 1. The `mcpsm` gateway server is added to the client's config
 2. The server proxies requests to the daemon at `localhost:{port}/mcp`
-3. All your configured servers become accessible in that client
-4. For real-time loading clients, changes appear without restart
+3. The entry carries the gateway token, so the daemon accepts only this client's requests
+4. All your configured servers become accessible in that client
+5. For real-time loading clients, changes appear without restart
 
 ---
 

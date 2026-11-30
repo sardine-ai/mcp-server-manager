@@ -45,6 +45,14 @@ vi.mock("../src/services/profile.service.js", () => ({
   getProfileService: (): typeof serviceMocks.profileService => serviceMocks.profileService,
 }));
 
+vi.mock("../src/services/gateway-token.service.js", () => ({
+  GATEWAY_TOKEN_HEADER: "x-mcpsm-gateway-token",
+  ensureGatewayToken: () => ({ token: "test-token", created: false }),
+  isGatewayTokenSynced: () => true,
+  markGatewayTokenSynced: () => undefined,
+  gatewayTokensMatch: (provided: string, expected: string) => provided === expected,
+}));
+
 import {
   getGatewayStatus,
   resetGatewayStateForTests,

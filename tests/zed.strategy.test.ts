@@ -144,6 +144,44 @@ describe("ZedStrategy", () => {
     });
   });
 
+  it("keeps custom headers and writes the current gateway token", () => {
+    const config: ClientMcpConfig = {
+      context_servers: {
+        mcpsm: {
+          url: "http://localhost:8850/mcp",
+          headers: { "x-mcpsm-gateway-token": "old", "x-extra": "1" },
+          settings: { enabled: true },
+        },
+      },
+    };
+
+    const updated = strategy.addGateway(config, 8851, undefined, {
+      token: "new-token",
+      configDir: "/tmp/mcpsm",
+    });
+
+    expect(updated.context_servers?.mcpsm).toEqual({
+      url: "http://localhost:8851/mcp",
+      headers: { "x-extra": "1", "x-mcpsm-gateway-token": "new-token" },
+      settings: { enabled: true },
+    });
+  });
+
+  it("keeps the token already in the entry when no new one is given", () => {
+    const config: ClientMcpConfig = {
+      context_servers: {
+        mcpsm: {
+          url: "http://localhost:8850/mcp",
+          headers: { "x-mcpsm-gateway-token": "old" },
+        },
+      },
+    };
+
+    expect(strategy.addGateway(config, 8851).context_servers?.mcpsm).toMatchObject({
+      headers: { "x-mcpsm-gateway-token": "old" },
+    });
+  });
+
   it("removes only the requested gateway", () => {
     let config = strategy.addGateway({ context_servers: {} }, 8850, "dev");
     config = strategy.addGateway(config, 8850, "prod");

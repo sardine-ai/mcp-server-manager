@@ -7,10 +7,12 @@ import fs from "fs";
 import { parseJsonWithComments } from "../../shared/json.js";
 import path from "path";
 import { JsonClientStrategy } from "./json-client.strategy.js";
+import { BRIDGE_CONFIG_DIR_ENV, bridgeConfigDir } from "./base-client.strategy.js";
 import type {
   ClientMetadata,
   ClientCapabilities,
   ClientPlatformPaths,
+  GatewayClientAuth,
 } from "../../types/client-strategy.types.js";
 import type { ClientMcpConfig, ClientServerConfig, Platform } from "../../types/index.js";
 
@@ -69,9 +71,18 @@ export class OpenCodeStrategy extends JsonClientStrategy {
   }
 
   /** OpenCode starts local servers in the workspace, which the bridge passes on */
-  buildGatewayConfig(port: number, profileId?: string): ClientServerConfig {
+  buildGatewayConfig(
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientServerConfig {
     const { command, args } = this.buildBridgeConfig(port, profileId);
-    return { type: "local", command: [command, ...args] };
+    const configDir = bridgeConfigDir(auth);
+    return {
+      type: "local",
+      command: [command, ...args],
+      ...(configDir ? { environment: { [BRIDGE_CONFIG_DIR_ENV]: configDir } } : {}),
+    };
   }
 
   /**

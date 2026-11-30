@@ -31,3 +31,10 @@ export function protectExistingPrivateFile(filePath: string): void {
     applyPrivateMode(filePath, PRIVATE_FILE_MODE);
   }
 }
+
+/** Same as protectExistingPrivateFile, for a file whose owner may not be able to chmod it. */
+export function tryProtectExistingPrivateFile(filePath: string): void {
+  try {
+    protectExistingPrivateFile(filePath);
+  } catch {}
+}

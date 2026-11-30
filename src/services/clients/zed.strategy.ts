@@ -7,12 +7,15 @@ import fs from "fs";
 import { parseJsonWithComments } from "../../shared/json.js";
 import path from "path";
 import { BaseClientStrategy } from "./base-client.strategy.js";
+import { tryProtectExistingPrivateFile } from "../../shared/secure-storage.js";
 import type {
   ClientMetadata,
   ClientCapabilities,
   ClientPlatformPaths,
+  GatewayClientAuth,
 } from "../../types/client-strategy.types.js";
 import type { ClientMcpConfig, ClientServerConfig } from "../../types/index.js";
+import { GATEWAY_TOKEN_HEADER } from "../gateway-token.service.js";
 
 type ZedContextServer = {
   url?: string;
@@ -102,6 +105,8 @@ export class ZedStrategy extends BaseClientStrategy {
     try {
       this.ensureDirectory(configPath);
       fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+      // The gateway token lives in this file, so keep it readable by its owner only
+      tryProtectExistingPrivateFile(configPath);
       return true;
     } catch (error) {
       this.log.debug(`Failed to write config to ${configPath}:`, error);
@@ -109,10 +114,15 @@ export class ZedStrategy extends BaseClientStrategy {
     }
   }
 
-  buildGatewayConfig(port: number, profileId?: string): ClientServerConfig {
+  buildGatewayConfig(
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientServerConfig {
     const mcpPath = profileId ? `/mcp/${profileId}` : "/mcp";
     return {
       url: `http://localhost:${port}${mcpPath}`,
+      ...(auth ? { headers: { [GATEWAY_TOKEN_HEADER]: auth.token } } : {}),
     };
   }
 
@@ -131,15 +141,25 @@ export class ZedStrategy extends BaseClientStrategy {
     );
   }
 
-  addGateway(config: ClientMcpConfig, port: number, profileId?: string): ClientMcpConfig {
+  addGateway(
+    config: ClientMcpConfig,
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientMcpConfig {
     const zedConfig = config as ZedConfig;
     const contextServers = zedConfig.context_servers ?? {};
     const gatewayId = getGatewayId(profileId);
+    const previous = contextServers[gatewayId];
+    const token = auth?.token ?? previous?.headers?.[GATEWAY_TOKEN_HEADER];
     const gatewayConfig: ZedContextServer = {
-      ...contextServers[gatewayId],
+      ...previous,
       ...this.buildGatewayConfig(port, profileId),
-      headers: contextServers[gatewayId]?.headers || {},
-      settings: contextServers[gatewayId]?.settings || {},
+      headers: {
+        ...previous?.headers,
+        ...(token ? { [GATEWAY_TOKEN_HEADER]: token } : {}),
+      },
+      settings: previous?.settings || {},
     };
 
     return {

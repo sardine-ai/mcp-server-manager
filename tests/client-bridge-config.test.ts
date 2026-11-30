@@ -8,6 +8,9 @@ import { AntigravityStrategy } from "../src/services/clients/antigravity.strateg
 import { ClaudeCodeStrategy } from "../src/services/clients/claude-code.strategy.js";
 import { CodexStrategy } from "../src/services/clients/codex.strategy.js";
 import { CursorStrategy } from "../src/services/clients/cursor.strategy.js";
+import { KiroStrategy } from "../src/services/clients/kiro.strategy.js";
+import { OpenCodeStrategy } from "../src/services/clients/opencode.strategy.js";
+import { ZedStrategy } from "../src/services/clients/zed.strategy.js";
 
 const CLI = path.resolve("bin/cli.js");
 const BRIDGE = { command: process.execPath, args: [CLI, "bridge", "http://localhost:8850/mcp"] };
@@ -108,6 +111,67 @@ describe("client gateway entries", () => {
       command: process.execPath,
       args: [CLI, "bridge", "http://localhost:8850/mcp/dev", "--cwd", "${workspaceFolder}"],
     });
+  });
+
+  it("writes the config dir into the bridge only when it is not the default one", () => {
+    const defaultDir = path.join(process.env.HOME || process.env.USERPROFILE || "", ".mcp-manager");
+    const auth = { token: "gateway-token", configDir: defaultDir };
+    expect(new ClaudeCodeStrategy().buildGatewayConfig(8850, undefined, auth)).toEqual(BRIDGE);
+
+    const custom = { token: "gateway-token", configDir: "/custom/mcpsm" };
+    expect(new ClaudeCodeStrategy().buildGatewayConfig(8850, undefined, custom)).toEqual({
+      ...BRIDGE,
+      env: { MCP_MANAGER_CONFIG_DIR: "/custom/mcpsm" },
+    });
+  });
+
+  it("replaces an earlier config dir instead of adding a second one", () => {
+    const older = {
+      mcpServers: {
+        mcpsm: { ...BRIDGE, env: { MCP_MANAGER_CONFIG_DIR: "/old/mcpsm", KEEP: "1" } },
+      },
+    };
+    const updated = new ClaudeCodeStrategy().addGateway(older, 8850, undefined, {
+      token: "gateway-token",
+      configDir: "/custom/mcpsm",
+    });
+
+    expect(updated.mcpServers?.mcpsm).toEqual({
+      ...BRIDGE,
+      env: { KEEP: "1", MCP_MANAGER_CONFIG_DIR: "/custom/mcpsm" },
+    });
+  });
+
+  it("gives OpenCode the config dir as environment, since it spells env that way", () => {
+    expect(
+      new OpenCodeStrategy().buildGatewayConfig(8850, undefined, {
+        token: "gateway-token",
+        configDir: "/custom/mcpsm",
+      })
+    ).toEqual({
+      type: "local",
+      command: [process.execPath, CLI, "bridge", "http://localhost:8850/mcp"],
+      environment: { MCP_MANAGER_CONFIG_DIR: "/custom/mcpsm" },
+    });
+  });
+
+  it("keeps a config that holds the gateway token readable by its owner only", () => {
+    const auth = { token: "gateway-token", configDir: "/custom/mcpsm" };
+
+    const kiro = new KiroStrategy();
+    const kiroPath = path.join(home, ".kiro/settings/mcp.json");
+    expect(kiro.writeConfig(kiro.addGateway({}, 8850, undefined, auth))).toBe(true);
+
+    const zed = new ZedStrategy();
+    const zedPath = zed.getEffectiveConfigPath(process.platform as "darwin" | "linux" | "win32");
+    expect(zed.writeConfig(zed.addGateway({ context_servers: {} }, 8850, undefined, auth))).toBe(
+      true
+    );
+
+    if (process.platform !== "win32" && zedPath) {
+      expect(fs.statSync(kiroPath).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(zedPath).mode & 0o777).toBe(0o600);
+    }
   });
 
   it("runs the CLI with Node directly, so clients without node or mcpsm on PATH can start it", () => {

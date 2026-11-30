@@ -172,6 +172,15 @@ vi.mock("../src/services/profile.service.js", () => ({
   getProfileService: (): typeof serviceMocks.profileService => serviceMocks.profileService,
 }));
 
+vi.mock("../src/services/gateway-token.service.js", () => ({
+  GATEWAY_TOKEN_HEADER: "x-mcpsm-gateway-token",
+  ensureGatewayToken: () => ({ token: "test-token", created: false }),
+  isGatewayTokenSynced: () => true,
+  markGatewayTokenSynced: () => undefined,
+  gatewayTokensMatch: (provided: string, expected: string) => provided === expected,
+  gatewayTokenFingerprint: (token: string) => `fp-${token}`,
+}));
+
 vi.mock("../src/services/oauth-transport.provider.js", () => ({
   createTransportAuthProvider: oauthProviderMocks.createTransportAuthProvider,
 }));
@@ -185,6 +194,10 @@ import {
   startGateway,
   stopGateway,
 } from "../src/services/gateway.service.js";
+import { GATEWAY_TOKEN_HEADER } from "../src/services/gateway-token.service.js";
+
+// Matches the token the mocked gateway-token service hands to the gateway
+const gatewayAuth = { [GATEWAY_TOKEN_HEADER]: "test-token" };
 
 function localServer(overrides: Partial<LocalServer> = {}): LocalServer {
   return {
@@ -359,6 +372,7 @@ describe("GatewayService unit coverage", () => {
     const health = await fetch(`http://127.0.0.1:${port}/health`);
     await expect(health.json()).resolves.toEqual({
       status: "ok",
+      tokenFingerprint: "fp-test-token",
       servers: 3,
       tools: 3,
       profiles: {
@@ -370,13 +384,17 @@ describe("GatewayService unit coverage", () => {
     const options = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "OPTIONS" });
     expect(options.status).toBe(204);
 
-    const mcp = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST" });
+    const mcp = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: gatewayAuth,
+    });
     await expect(mcp.json()).resolves.toEqual({ ok: true });
     expect(sdkMocks.Server).toHaveBeenCalled();
     expect(sdkMocks.StreamableHTTPServerTransport).toHaveBeenCalled();
 
     const missingProfile = await fetch(`http://127.0.0.1:${port}/mcp/missing`, {
       method: "POST",
+      headers: gatewayAuth,
     });
     expect(missingProfile.status).toBe(404);
 
@@ -424,7 +442,10 @@ describe("GatewayService unit coverage", () => {
     });
 
     await expect(startGateway()).resolves.toEqual({ success: true });
-    await fetch(`http://127.0.0.1:${port}/mcp/investigate`, { method: "POST" });
+    await fetch(`http://127.0.0.1:${port}/mcp/investigate`, {
+      method: "POST",
+      headers: gatewayAuth,
+    });
 
     const listTools = sdkMocks.serverInstances[0].handlers.get(ListToolsRequestSchema);
     expect(listTools().tools).toEqual([
@@ -468,7 +489,7 @@ describe("GatewayService unit coverage", () => {
       });
       await fetch(`http://127.0.0.1:${port}/mcp`, {
         method: "POST",
-        headers: { "x-mcpsm-project-dir": encodeURIComponent(project) },
+        headers: { ...gatewayAuth, "x-mcpsm-project-dir": encodeURIComponent(project) },
       });
 
       const callTool = sdkMocks.serverInstances[0].handlers.get(CallToolRequestSchema);

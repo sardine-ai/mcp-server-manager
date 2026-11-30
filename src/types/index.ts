@@ -49,6 +49,7 @@ export type {
 export type {
   ConfigFormat,
   GatewayType,
+  GatewayClientAuth,
   ClientCapabilities,
   ClientPlatformPaths,
   ClientMetadata,

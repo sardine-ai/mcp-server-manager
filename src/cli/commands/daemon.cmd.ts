@@ -9,6 +9,7 @@ import { outputJson } from "../../shared/formatters.js";
 import { getDaemonService } from "../../services/daemon.service.js";
 import { getConfigService } from "../../services/config.service.js";
 import { getProfileService } from "../../services/profile.service.js";
+import { ensureGatewayAuth } from "../../services/gateway-auth.service.js";
 
 /** Register daemon commands */
 export function registerDaemonCommands(program: Command): void {
@@ -151,6 +152,10 @@ async function handleStart(
   }
 
   // Daemon mode
+  // Ahead of the spawn, because a detached daemon sends its own stderr to the log
+  for (const warning of ensureGatewayAuth()) {
+    console.error(`${colors.yellow}Warning:${colors.reset} ${warning}`);
+  }
   const result = await daemonService.startDaemon();
   if (result.success) {
     console.log(

@@ -19,4 +19,16 @@ describe("KiroStrategy", () => {
     expect(gateway.url).toBe("http://localhost:8850/mcp/dev");
     expect(gateway.command).toBeUndefined();
   });
+
+  it("sends the gateway token as a header", () => {
+    const gateway = new KiroStrategy().buildGatewayConfig(8850, undefined, {
+      token: "gateway-token",
+      configDir: "/tmp/mcpsm",
+    });
+
+    expect(gateway).toEqual({
+      url: "http://localhost:8850/mcp",
+      headers: { "x-mcpsm-gateway-token": "gateway-token" },
+    });
+  });
 });

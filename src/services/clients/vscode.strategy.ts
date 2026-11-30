@@ -10,6 +10,7 @@ import type {
   ClientMetadata,
   ClientCapabilities,
   ClientPlatformPaths,
+  GatewayClientAuth,
 } from "../../types/client-strategy.types.js";
 import type { ClientServerConfig, ClientMcpConfig } from "../../types/index.js";
 
@@ -56,7 +57,11 @@ export class VSCodeStrategy extends JsonClientStrategy {
   }
 
   // Override to include 'type' field required by VS Code
-  buildGatewayConfig(port: number, profileId?: string): ClientServerConfig {
-    return { type: "stdio", ...this.buildBridgeConfig(port, profileId) };
+  buildGatewayConfig(
+    port: number,
+    profileId?: string,
+    auth?: GatewayClientAuth
+  ): ClientServerConfig {
+    return { type: "stdio", ...this.buildBridgeConfig(port, profileId, auth) };
   }
 }

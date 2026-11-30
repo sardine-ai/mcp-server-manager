@@ -14,6 +14,11 @@ import {
   PROJECT_DIR_HEADER,
   resolveProjectDir,
 } from "../../services/gateway.service.js";
+import {
+  GATEWAY_TOKEN_HEADER,
+  gatewayTokenFingerprint,
+  readGatewayToken,
+} from "../../services/gateway-token.service.js";
 
 /**
  * The target only names the profile and port to serve; the host always comes from the bridge.
@@ -44,17 +49,49 @@ function parseBridgeTarget(target: string): { profileId?: string; port: number }
   return { profileId: match[1], port: Number(url.port) };
 }
 
+/** Headers the bridge sends: which folder it runs in, and the token the gateway requires. */
+export function buildBridgeHeaders(projectDir?: string, token?: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (projectDir) headers[PROJECT_DIR_HEADER] = encodeURIComponent(projectDir);
+  if (token) headers[GATEWAY_TOKEN_HEADER] = token;
+  return headers;
+}
+
+/**
+ * The token is only sent once the listener proves it holds the same one, so a process
+ * squatting the gateway port cannot collect it for later use.
+ */
+async function confirmGateway(url: URL, token: string): Promise<void> {
+  const health = await fetch(new URL("/health", url), { signal: AbortSignal.timeout(5000) })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
+
+  if (
+    (health as { tokenFingerprint?: string } | null)?.tokenFingerprint !==
+    gatewayTokenFingerprint(token)
+  ) {
+    throw new Error(
+      `No gateway answered at ${url.origin} with this install's token. Start it with \`mcpsm daemon start\`.`
+    );
+  }
+}
+
 // ponytail: no re-initialize if the daemon restarts mid-session; the client restarts the server.
 export async function runBridge(target?: string, projectDir?: string): Promise<void> {
   // stdout carries JSON-RPC; keep stray logs off it
   console.log = console.error;
 
   const url = resolveGatewayUrl(target);
-  const headers = projectDir ? { [PROJECT_DIR_HEADER]: encodeURIComponent(projectDir) } : undefined;
-  const upstream = new StreamableHTTPClientTransport(
-    url,
-    headers ? { requestInit: { headers } } : {}
-  );
+  const token = readGatewayToken();
+  if (!token) {
+    throw new Error(
+      "No gateway token found. Start the gateway with `mcpsm daemon start`, then reconnect this client with `mcpsm clients connect`."
+    );
+  }
+  await confirmGateway(url, token);
+  const upstream = new StreamableHTTPClientTransport(url, {
+    requestInit: { headers: buildBridgeHeaders(projectDir, token) },
+  });
   const local = new StdioServerTransport();
 
   local.onmessage = (message): void => {

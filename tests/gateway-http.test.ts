@@ -17,6 +17,7 @@ import {
   startGateway,
   stopGateway,
 } from "../src/services/gateway.service.js";
+import { GATEWAY_TOKEN_HEADER, readGatewayToken } from "../src/services/gateway-token.service.js";
 
 const mocks = vi.hoisted(() => ({
   config: {
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
     getLocalServers: vi.fn(() => [] as unknown[]),
     getRemoteServers: vi.fn(() => []),
     getToolFilters: vi.fn(() => ({})),
+    getPaths: vi.fn(),
   },
   auth: { reload: vi.fn(), startProactiveRefresh: vi.fn(), stopProactiveRefresh: vi.fn() },
   profiles: {
@@ -39,6 +41,10 @@ vi.mock("../src/services/config.service.js", () => ({ getConfigService: () => mo
 vi.mock("../src/services/auth.service.js", () => ({ getAuthService: () => mocks.auth }));
 vi.mock("../src/services/profile.service.js", () => ({ getProfileService: () => mocks.profiles }));
 vi.mock("../src/services/settings.service.js", () => ({ getAllowedOrigins: () => mocks.origins }));
+
+// The gateway keeps its token in the config dir
+const gatewayConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcpsm-gateway-config-"));
+mocks.config.getPaths.mockImplementation(() => ({ configDir: gatewayConfigDir }));
 
 const fixture = path.resolve("tests/fixtures/cwd-server.mjs");
 // The gateway starts local servers through a POSIX login shell (`sh -l -c`)
@@ -85,6 +91,7 @@ describe("resolveProjectDir", () => {
 describe("gateway HTTP endpoint", () => {
   let url: string;
   let projectDir: string;
+  let authHeaders: Record<string, string>;
   const clients: Client[] = [];
 
   beforeAll(async () => {
@@ -96,6 +103,7 @@ describe("gateway HTTP endpoint", () => {
     const started = await startGateway();
     expect(started).toEqual({ success: true });
     url = `http://localhost:${mocks.config.getPort()}/mcp`;
+    authHeaders = { [GATEWAY_TOKEN_HEADER]: readGatewayToken() ?? "" };
   });
 
   afterEach(async () => {
@@ -105,11 +113,12 @@ describe("gateway HTTP endpoint", () => {
   afterAll(async () => {
     await stopGateway();
     fs.rmSync(projectDir, { recursive: true, force: true });
+    fs.rmSync(gatewayConfigDir, { recursive: true, force: true });
   });
 
-  async function connectHttp(headers?: Record<string, string>) {
+  async function connectHttp(headers: Record<string, string> = {}) {
     const transport = new StreamableHTTPClientTransport(new URL(url), {
-      requestInit: headers ? { headers } : undefined,
+      requestInit: { headers: { ...authHeaders, ...headers } },
     });
     const client = new Client({ name: "test", version: "1.0.0" });
     await client.connect(transport);
@@ -198,6 +207,11 @@ describe("gateway HTTP endpoint", () => {
       path.join(configDir, "config.json"),
       JSON.stringify({ servers: [], remoteServers: [], port: mocks.config.getPort() })
     );
+    // The bridge authenticates with the token in the config dir it is pointed at
+    fs.copyFileSync(
+      path.join(gatewayConfigDir, "gateway-token.json"),
+      path.join(configDir, "gateway-token.json")
+    );
     const tsx = pathToFileURL(path.resolve("node_modules/tsx/dist/loader.mjs")).href;
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -227,50 +241,106 @@ describe("gateway HTTP endpoint", () => {
     }
   });
 
-  describe("request sources", () => {
-    const initialize = JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "raw", version: "1.0.0" },
-      },
+  const initialize = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "raw", version: "1.0.0" },
+    },
+  });
+
+  // node:http, because fetch does not let callers set Host
+  function send(
+    method: string,
+    headers: Record<string, string>,
+    { authenticated = true, path = "/mcp" }: { authenticated?: boolean; path?: string } = {}
+  ): Promise<{ status: number; headers: http.IncomingHttpHeaders }> {
+    const token = authenticated ? authHeaders : {};
+    const { port } = new URL(url);
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path,
+          method,
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            ...token,
+            ...headers,
+          },
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers }));
+        }
+      );
+      req.on("error", reject);
+      req.end(method === "POST" ? initialize : undefined);
+    });
+  }
+
+  describe("gateway token", () => {
+    it("rejects a request without the stored token, or with a different one", async () => {
+      const missing = await send("POST", { host: "127.0.0.1" }, { authenticated: false });
+      expect(missing.status).toBe(401);
+      // A challenge would make MCP clients start OAuth discovery against the gateway
+      expect(missing.headers["www-authenticate"]).toBeUndefined();
+
+      const wrong = await send("POST", { host: "127.0.0.1", [GATEWAY_TOKEN_HEADER]: "wrong" });
+      expect(wrong.status).toBe(401);
+
+      expect((await send("POST", { host: "127.0.0.1" })).status).toBe(200);
     });
 
+    it("checks the token before the session and the profile are looked at", async () => {
+      const unknownSession = await send(
+        "POST",
+        { host: "127.0.0.1", "mcp-session-id": "no-such-session" },
+        { authenticated: false }
+      );
+      expect(unknownSession.status).toBe(401);
+
+      const unknownProfile = await send(
+        "POST",
+        { host: "127.0.0.1" },
+        { authenticated: false, path: "/mcp/no-such-profile" }
+      );
+      expect(unknownProfile.status).toBe(401);
+    });
+
+    it("checks the token on every request of an established session", async () => {
+      const { transport } = await connectHttp();
+      const sessionId = transport.sessionId;
+      if (!sessionId) throw new Error("Session was not initialized");
+
+      const withoutToken = await send(
+        "POST",
+        { host: "127.0.0.1", "mcp-session-id": sessionId },
+        { authenticated: false }
+      );
+      expect(withoutToken.status).toBe(401);
+    });
+
+    it("keeps the health check and CORS preflight open", async () => {
+      const health = await fetch(new URL("/health", url));
+      expect(health.status).toBe(200);
+      const body = (await health.json()) as { tokenFingerprint?: string };
+      expect(body.tokenFingerprint).toMatch(/^[0-9a-f]{32}$/);
+      expect((await send("OPTIONS", { host: "127.0.0.1" }, { authenticated: false })).status).toBe(
+        204
+      );
+    });
+  });
+
+  describe("request sources", () => {
     afterEach(() => {
       mocks.origins = [];
     });
-
-    // node:http, because fetch does not let callers set Host
-    function send(
-      method: string,
-      headers: Record<string, string>
-    ): Promise<{ status: number; headers: http.IncomingHttpHeaders }> {
-      const { port } = new URL(url);
-      return new Promise((resolve, reject) => {
-        const req = http.request(
-          {
-            host: "127.0.0.1",
-            port,
-            path: "/mcp",
-            method,
-            headers: {
-              "content-type": "application/json",
-              accept: "application/json, text/event-stream",
-              ...headers,
-            },
-          },
-          (res) => {
-            res.resume();
-            res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers }));
-          }
-        );
-        req.on("error", reject);
-        req.end(method === "POST" ? initialize : undefined);
-      });
-    }
 
     it("rejects web pages whose Origin is not allowlisted", async () => {
       const origin = "https://evil.example";

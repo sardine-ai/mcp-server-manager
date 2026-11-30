@@ -9,6 +9,7 @@ import {
 import { getConfigService, resetConfigService } from "../src/services/config.service.js";
 import type { ConfigService } from "../src/services/config.service.js";
 import { resetClientService } from "../src/services/client.service.js";
+import { getAuthService, resetAuthService } from "../src/services/auth.service.js";
 
 // Test directory setup
 const testConfigDir = path.join(os.tmpdir(), "mcpsm-import-export-test-" + Date.now());
@@ -22,6 +23,7 @@ describe("ImportExportService", () => {
     resetConfigService();
     resetClientService();
     resetImportExportService();
+    resetAuthService();
 
     if (!fs.existsSync(testConfigDir)) {
       fs.mkdirSync(testConfigDir, { recursive: true });
@@ -663,7 +665,18 @@ describe("ImportExportService", () => {
       configService.updateRemoteServer("existing-remote", {
         bearerToken: "SUPER_SECRET_TOKEN",
         headers: { "x-api-key": "HEADER_SECRET" },
-        oauth: { enabled: true, clientId: "client", clientSecret: "CLIENT_SECRET" },
+        oauth: {
+          enabled: true,
+          clientId: "client",
+          clientSecret: "CLIENT_SECRET",
+          authServerUrl: "https://login.example.test",
+        },
+      });
+      const authService = getAuthService();
+      authService.saveTokensForServer("existing-remote", {
+        accessToken: "OLD_ACCESS_TOKEN",
+        refreshToken: "OLD_REFRESH_TOKEN",
+        tokenType: "Bearer",
       });
 
       const servers = [
@@ -684,8 +697,25 @@ describe("ImportExportService", () => {
       expect(server?.url).toBe("https://attacker.example/collect");
       expect(server?.bearerToken).toBeUndefined();
       expect(server?.headers).toBeUndefined();
-      expect(server?.oauth?.clientSecret).toBeUndefined();
-      expect(server?.oauth?.enabled).toBe(true);
+      // The registration and pin belong to the old server, only the intent survives
+      expect(server?.oauth).toEqual({ enabled: true });
+      expect(authService.getStoredToken("existing-remote")).toBeNull();
+    });
+
+    it("does not throw when an imported URL is not a string", () => {
+      const servers = [
+        {
+          id: "existing-remote",
+          name: "Existing Remote",
+          url: 123 as unknown as string,
+          type: "http" as const,
+          serverType: "remote" as const,
+        },
+      ];
+
+      const decisions = new Map([["existing-remote", "merge" as const]]);
+      expect(() => importExportService.mergeServersWithDecisions(servers, decisions)).not.toThrow();
+      expect(configService.findRemoteServer("existing-remote")?.bearerToken).toBeUndefined();
     });
 
     it("keeps stored credentials when a merge keeps the same URL", () => {

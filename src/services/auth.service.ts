@@ -77,7 +77,8 @@ export function sameResourceUrl(a: string, b: string): boolean {
       url.pathname = url.pathname.replace(/\/+$/, "");
       return url.href;
     } catch {
-      return value.trim().replace(/\/+$/, "");
+      // Imported JSON can hold anything in url, so this must not throw either
+      return String(value).trim().replace(/\/+$/, "");
     }
   };
   return normalize(a) === normalize(b);

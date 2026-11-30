@@ -6,7 +6,7 @@ import fs from "fs";
 import path from "path";
 import { getConfigService } from "./config.service.js";
 import { getClientService } from "./client.service.js";
-import { sameResourceUrl } from "./auth.service.js";
+import { getAuthService, sameResourceUrl } from "./auth.service.js";
 import { applyPrivateMode, PRIVATE_FILE_MODE } from "../shared/secure-storage.js";
 import type { LocalServer, RemoteServer, Result, TransportType, ClientId } from "../types/index.js";
 import type {
@@ -472,9 +472,10 @@ export class ImportExportService {
       const mergedHeaders = urlChanged
         ? { ...(incoming.headers || {}) }
         : { ...(existingRemote.headers || {}), ...(incoming.headers || {}) };
+      // A registration or pinned issuer belongs to the old server; keep only the intent
       const oauth =
         urlChanged && existingRemote.oauth
-          ? { ...existingRemote.oauth, clientSecret: undefined }
+          ? { enabled: existingRemote.oauth.enabled }
           : existingRemote.oauth;
 
       return {
@@ -524,6 +525,10 @@ export class ImportExportService {
           } else if (decision === "merge") {
             const mergedServer = this.mergeServerFields(existing, server) as RemoteServer;
             configService.updateRemoteServer(server.id, mergedServer);
+            // Tokens are keyed by id, and records from older versions carry no URL binding
+            if (!sameResourceUrl(existing.url, mergedServer.url)) {
+              getAuthService().removeToken(server.id);
+            }
             if (results.merged !== undefined) {
               results.merged++;
             }

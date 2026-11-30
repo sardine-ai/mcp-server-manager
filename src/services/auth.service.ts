@@ -84,16 +84,28 @@ function sameResourceUrl(a: string, b: string): boolean {
   return normalize(a) === normalize(b);
 }
 
-/** Every endpoint in the metadata must stay on the authorization server's origin. */
-function hasTrustedEndpoints(metadata: AuthServerMetadata, authServerUrl: string): boolean {
+/**
+ * Every endpoint the flow calls must be https (or loopback). Endpoints discovered from
+ * the resource server must also stay on the issuer's origin. Only a pinned issuer may
+ * name endpoints on another host: the user trusted it, and issuers such as Google publish
+ * their token endpoint away from the issuer host.
+ */
+function hasTrustedEndpoints(
+  metadata: AuthServerMetadata,
+  authServerUrl: string,
+  allowOtherOrigins: boolean
+): boolean {
   const endpoints = [
     metadata.authorization_endpoint,
     metadata.token_endpoint,
     metadata.registration_endpoint,
-  ].filter((endpoint): endpoint is string => typeof endpoint === "string" && endpoint !== "");
+  ].filter((endpoint) => endpoint != null && endpoint !== "");
 
   return endpoints.every(
-    (endpoint) => isSafeAuthUrl(endpoint) && sameOrigin(endpoint, authServerUrl)
+    (endpoint) =>
+      typeof endpoint === "string" &&
+      isSafeAuthUrl(endpoint) &&
+      (allowOtherOrigins || sameOrigin(endpoint, authServerUrl))
   );
 }
 
@@ -365,6 +377,7 @@ export class AuthService {
       const response = await fetch(url, {
         method: "GET",
         headers: { Accept: "application/json" },
+        redirect: "error",
       });
 
       if (!response.ok) {
@@ -381,7 +394,10 @@ export class AuthService {
   }
 
   /** Fetch authorization server metadata (RFC 8414) */
-  async fetchAuthServerMetadata(authServerUrl: string): Promise<AuthServerMetadata | null> {
+  async fetchAuthServerMetadata(
+    authServerUrl: string,
+    pinned = false
+  ): Promise<AuthServerMetadata | null> {
     if (!isSafeAuthUrl(authServerUrl)) {
       log.warn(`Refusing to fetch auth server metadata over an unsafe URL: ${authServerUrl}`);
       return null;
@@ -404,12 +420,13 @@ export class AuthService {
           const response = await fetch(url, {
             method: "GET",
             headers: { Accept: "application/json" },
+            redirect: "error",
           });
 
           if (response.ok) {
             const metadata = (await response.json()) as AuthServerMetadata;
             if (metadata.authorization_endpoint && metadata.token_endpoint) {
-              if (!hasTrustedEndpoints(metadata, authServerUrl)) {
+              if (!hasTrustedEndpoints(metadata, authServerUrl, pinned)) {
                 log.warn(`Ignoring auth server metadata with endpoints outside ${authServerUrl}`);
                 continue;
               }
@@ -444,31 +461,26 @@ export class AuthService {
         authRequirements?.resourceMetadataUrl
       );
 
-      let authServerUrl: string | undefined;
-
       const configured = server.oauth?.authServerUrl;
-      const advertised = resourceMetadata?.authorization_servers?.[0];
-
-      if (configured) {
-        if (isSafeAuthUrl(configured)) {
-          authServerUrl = configured;
-        } else {
-          log.warn(`Ignoring unsafe oauth.authServerUrl for ${server.id}: ${configured}`);
-        }
+      if (configured && !isSafeAuthUrl(configured)) {
+        // A pin that cannot be trusted must fail rather than hand discovery back to
+        // the resource server, which would quietly move the credentials elsewhere
+        log.warn(`Refusing unsafe oauth.authServerUrl for ${server.id}: ${configured}`);
+        return null;
       }
 
-      if (!authServerUrl && advertised) {
-        // Protected resource metadata outranks config only when it stays on the
-        // MCP server's own origin. Anything else could point discovery at a host
-        // that then receives the token request.
-        if (isSafeAuthUrl(advertised) && sameOrigin(advertised, server.url)) {
-          authServerUrl = advertised;
-        } else {
-          log.warn(
-            `Ignoring authorization server outside the MCP server origin for ${server.id}: ${advertised}`
-          );
-        }
+      // Protected resource metadata only counts when it stays on the MCP server's own
+      // origin. Anything else could point discovery at a host that receives the tokens.
+      const advertisedUrls = resourceMetadata?.authorization_servers ?? [];
+      const advertised = advertisedUrls.find(
+        (url) => isSafeAuthUrl(url) && sameOrigin(url, server.url)
+      );
+      if (!configured && advertisedUrls.length > 0 && !advertised) {
+        log.warn(`Ignoring authorization servers outside the MCP server origin for ${server.id}`);
       }
+
+      const pinned = Boolean(configured);
+      let authServerUrl = configured ?? advertised;
 
       if (!authServerUrl) {
         // Fall back to using the server's URL as the auth server
@@ -483,7 +495,7 @@ export class AuthService {
         return null;
       }
 
-      const metadata = await this.fetchAuthServerMetadata(authServerUrl);
+      const metadata = await this.fetchAuthServerMetadata(authServerUrl, pinned);
       if (!metadata) {
         log.debug("Could not fetch auth server metadata for:", authServerUrl);
         return null;
@@ -521,6 +533,7 @@ export class AuthService {
           Accept: "application/json",
         },
         body: JSON.stringify(request),
+        redirect: "error",
       });
 
       if (!response.ok) {
@@ -701,6 +714,7 @@ export class AuthService {
           Accept: "application/json",
         },
         body: tokenParams.toString(),
+        redirect: "error",
       });
 
       if (!response.ok) {
@@ -1037,6 +1051,7 @@ export class AuthService {
           Accept: "application/json",
         },
         body: params.toString(),
+        redirect: "error",
       });
 
       if (!response.ok) {

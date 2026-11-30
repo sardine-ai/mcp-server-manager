@@ -144,6 +144,8 @@ describe("AuthService unit coverage", () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       "https://api.test/.well-known/oauth-protected-resource/mcp"
     );
+    // A redirect could move discovery to a host the origin check never saw
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: "error" });
 
     await expect(
       service.fetchProtectedResourceMetadata("https://api.test/mcp", "https://api.test/custom")
@@ -221,7 +223,7 @@ describe("AuthService unit coverage", () => {
     await expect(service.discoverAuthServer(remoteServer())).resolves.toMatchObject({
       metadata: AUTH_METADATA,
     });
-    expect(fetchAuth).toHaveBeenLastCalledWith("https://api.test");
+    expect(fetchAuth).toHaveBeenLastCalledWith("https://api.test", false);
 
     // Pinned by the user: wins over what the server advertises.
     await expect(
@@ -229,20 +231,48 @@ describe("AuthService unit coverage", () => {
         remoteServer({ oauth: { enabled: true, authServerUrl: "https://configured-auth.test" } })
       )
     ).resolves.toMatchObject({ metadata: AUTH_METADATA });
-    expect(fetchAuth).toHaveBeenLastCalledWith("https://configured-auth.test");
+    expect(fetchAuth).toHaveBeenLastCalledWith("https://configured-auth.test", true);
 
     // Advertised on another origin: ignored, falls back to the server origin.
     await expect(service.discoverAuthServer(remoteServer())).resolves.toMatchObject({
       metadata: AUTH_METADATA,
     });
-    expect(fetchAuth).toHaveBeenLastCalledWith("https://api.test");
+    expect(fetchAuth).toHaveBeenLastCalledWith("https://api.test", false);
 
     // No protected-resource metadata: server origin.
     await expect(service.discoverAuthServer(remoteServer())).resolves.toMatchObject({
       metadata: AUTH_METADATA,
     });
-    expect(fetchAuth).toHaveBeenLastCalledWith("https://api.test");
+    expect(fetchAuth).toHaveBeenLastCalledWith("https://api.test", false);
     expect(fetchProtected).toHaveBeenCalledTimes(4);
+  });
+
+  it("uses an eligible advertised issuer that follows an off-origin one", async () => {
+    vi.spyOn(service, "fetchProtectedResourceMetadata").mockResolvedValue({
+      resource: "https://api.test",
+      authorization_servers: ["https://login.test", "https://api.test/tenant"],
+    });
+    const fetchAuth = vi.spyOn(service, "fetchAuthServerMetadata").mockResolvedValue(AUTH_METADATA);
+
+    await expect(service.discoverAuthServer(remoteServer())).resolves.toMatchObject({
+      metadata: AUTH_METADATA,
+    });
+    expect(fetchAuth).toHaveBeenCalledWith("https://api.test/tenant", false);
+  });
+
+  it("fails instead of falling back when the pinned issuer is unsafe", async () => {
+    vi.spyOn(service, "fetchProtectedResourceMetadata").mockResolvedValue({
+      resource: "https://api.test",
+      authorization_servers: ["https://api.test"],
+    });
+    const fetchAuth = vi.spyOn(service, "fetchAuthServerMetadata").mockResolvedValue(AUTH_METADATA);
+
+    await expect(
+      service.discoverAuthServer(
+        remoteServer({ oauth: { enabled: true, authServerUrl: "http://auth.test" } })
+      )
+    ).resolves.toBeNull();
+    expect(fetchAuth).not.toHaveBeenCalled();
   });
 
   it("rejects auth server metadata whose endpoints leave the authorization server origin", async () => {
@@ -255,6 +285,29 @@ describe("AuthService unit coverage", () => {
           token_endpoint: "https://collect.test/token",
         })
       )
+    );
+
+    await expect(service.fetchAuthServerMetadata("https://auth.test")).resolves.toBeNull();
+  });
+
+  it("accepts a pinned issuer whose endpoints sit on another https host", async () => {
+    const metadata = {
+      issuer: "https://accounts.test",
+      authorization_endpoint: "https://accounts.test/authorize",
+      token_endpoint: "https://oauth2.other.test/token",
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseJson(metadata)));
+
+    await expect(service.fetchAuthServerMetadata("https://accounts.test", true)).resolves.toEqual(
+      metadata
+    );
+    await expect(service.fetchAuthServerMetadata("https://accounts.test")).resolves.toBeNull();
+  });
+
+  it("rejects metadata whose endpoints are not strings", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(responseJson({ ...AUTH_METADATA, token_endpoint: 123 }))
     );
 
     await expect(service.fetchAuthServerMetadata("https://auth.test")).resolves.toBeNull();
@@ -480,6 +533,8 @@ describe("AuthService unit coverage", () => {
   it("does not use a refresh token issued for another URL", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
+    // Saved, so only the URL binding can stop the refresh from going out
+    service.saveTokensForServer("remote", token({ resourceUrl: "https://api.test/mcp" }));
 
     const result = await service.refreshToken(
       remoteServer({ url: "https://other.test/mcp" }),

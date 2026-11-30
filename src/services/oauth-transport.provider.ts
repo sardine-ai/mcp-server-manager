@@ -18,9 +18,9 @@ const TOKEN_REFRESH_THRESHOLD_MS = 5 * 60 * 1000;
 const DEFAULT_REDIRECT_URL = new URL("http://127.0.0.1:8400/callback");
 
 /**
- * The SDK resolves its own authorization server from remote metadata, which cannot be
- * validated from here. Only offer it a client secret when the user pinned the
- * authorization server, so a remote document cannot name the host that receives it.
+ * The SDK resolves its own authorization server from remote metadata, so the destination
+ * cannot be checked here. A secret is only offered when the user pinned the authorization
+ * server, which makes trusting it their decision rather than the remote document's.
  */
 function canOfferClientSecret(server: RemoteServer): boolean {
   const pinned = server.oauth?.authServerUrl;

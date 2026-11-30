@@ -313,9 +313,24 @@ describe("gateway HTTP endpoint", () => {
       expect(unknownProfile.status).toBe(401);
     });
 
+    it("checks the token on every request of an established session", async () => {
+      const { transport } = await connectHttp();
+      const sessionId = transport.sessionId;
+      if (!sessionId) throw new Error("Session was not initialized");
+
+      const withoutToken = await send(
+        "POST",
+        { host: "127.0.0.1", "mcp-session-id": sessionId },
+        { authenticated: false }
+      );
+      expect(withoutToken.status).toBe(401);
+    });
+
     it("keeps the health check and CORS preflight open", async () => {
       const health = await fetch(new URL("/health", url));
       expect(health.status).toBe(200);
+      const body = (await health.json()) as { tokenFingerprint?: string };
+      expect(body.tokenFingerprint).toMatch(/^[0-9a-f]{32}$/);
       expect((await send("OPTIONS", { host: "127.0.0.1" }, { authenticated: false })).status).toBe(
         204
       );

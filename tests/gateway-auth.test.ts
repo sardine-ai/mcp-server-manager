@@ -2,8 +2,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { resetConfigService } from "../src/services/config.service.js";
 
-const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcpsm-gateway-auth-"));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "mcpsm-gateway-auth-"));
+const configDir = path.join(home, ".mcp-manager");
 const tokenFile = path.join(configDir, "gateway-token.json");
 
 const mocks = vi.hoisted(() => ({ updateConnectedGateways: vi.fn((): string[] => []) }));
@@ -17,16 +19,19 @@ let auth: typeof import("../src/services/gateway-auth.service.js");
 let tokens: typeof import("../src/services/gateway-token.service.js");
 
 beforeAll(async () => {
+  process.env.HOME = home;
   process.env.MCP_MANAGER_CONFIG_DIR = configDir;
   auth = await import("../src/services/gateway-auth.service.js");
   tokens = await import("../src/services/gateway-token.service.js");
 });
 
 afterAll(() => {
-  fs.rmSync(configDir, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
 });
 
 beforeEach(() => {
+  process.env.MCP_MANAGER_CONFIG_DIR = configDir;
+  resetConfigService();
   mocks.updateConnectedGateways.mockReset().mockReturnValue([]);
   fs.rmSync(tokenFile, { force: true });
 });
@@ -53,5 +58,13 @@ describe("ensureGatewayAuth", () => {
 
     expect(auth.ensureGatewayAuth()).toEqual(["/home/zed.json: Reconnect zed"]);
     expect(tokens.isGatewayTokenSynced()).toBe(false);
+  });
+
+  it("does not rewrite global clients from a non-default config dir", () => {
+    process.env.MCP_MANAGER_CONFIG_DIR = path.join(home, "elsewhere");
+    resetConfigService();
+
+    expect(auth.ensureGatewayAuth()).toEqual([]);
+    expect(mocks.updateConnectedGateways).not.toHaveBeenCalled();
   });
 });

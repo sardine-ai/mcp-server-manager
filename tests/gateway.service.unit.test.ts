@@ -178,6 +178,7 @@ vi.mock("../src/services/gateway-token.service.js", () => ({
   isGatewayTokenSynced: () => true,
   markGatewayTokenSynced: () => undefined,
   gatewayTokensMatch: (provided: string, expected: string) => provided === expected,
+  gatewayTokenFingerprint: (token: string) => `fp-${token}`,
 }));
 
 vi.mock("../src/services/oauth-transport.provider.js", () => ({
@@ -371,6 +372,7 @@ describe("GatewayService unit coverage", () => {
     const health = await fetch(`http://127.0.0.1:${port}/health`);
     await expect(health.json()).resolves.toEqual({
       status: "ok",
+      tokenFingerprint: "fp-test-token",
       servers: 3,
       tools: 3,
       profiles: {

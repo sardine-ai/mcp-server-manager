@@ -7,6 +7,7 @@ import fs from "fs";
 import { parseJsonWithComments } from "../../shared/json.js";
 import path from "path";
 import { BaseClientStrategy } from "./base-client.strategy.js";
+import { tryProtectExistingPrivateFile } from "../../shared/secure-storage.js";
 import type {
   ClientMetadata,
   ClientCapabilities,
@@ -104,6 +105,8 @@ export class ZedStrategy extends BaseClientStrategy {
     try {
       this.ensureDirectory(configPath);
       fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+      // The gateway token lives in this file, so keep it readable by its owner only
+      tryProtectExistingPrivateFile(configPath);
       return true;
     } catch (error) {
       this.log.debug(`Failed to write config to ${configPath}:`, error);

@@ -14,7 +14,11 @@ import {
   PROJECT_DIR_HEADER,
   resolveProjectDir,
 } from "../../services/gateway.service.js";
-import { GATEWAY_TOKEN_HEADER, readGatewayToken } from "../../services/gateway-token.service.js";
+import {
+  GATEWAY_TOKEN_HEADER,
+  gatewayTokenFingerprint,
+  readGatewayToken,
+} from "../../services/gateway-token.service.js";
 
 /**
  * The target only names the profile and port to serve; the host always comes from the bridge.
@@ -53,6 +57,25 @@ export function buildBridgeHeaders(projectDir?: string, token?: string): Record<
   return headers;
 }
 
+/**
+ * The token is only sent once the listener proves it holds the same one, so a process
+ * squatting the gateway port cannot collect it for later use.
+ */
+async function confirmGateway(url: URL, token: string): Promise<void> {
+  const health = await fetch(new URL("/health", url), { signal: AbortSignal.timeout(5000) })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
+
+  if (
+    (health as { tokenFingerprint?: string } | null)?.tokenFingerprint !==
+    gatewayTokenFingerprint(token)
+  ) {
+    throw new Error(
+      `No gateway answered at ${url.origin} with this install's token. Start it with \`mcpsm daemon start\`.`
+    );
+  }
+}
+
 // ponytail: no re-initialize if the daemon restarts mid-session; the client restarts the server.
 export async function runBridge(target?: string, projectDir?: string): Promise<void> {
   // stdout carries JSON-RPC; keep stray logs off it
@@ -65,6 +88,7 @@ export async function runBridge(target?: string, projectDir?: string): Promise<v
       "No gateway token found. Start the gateway with `mcpsm daemon start`, then reconnect this client with `mcpsm clients connect`."
     );
   }
+  await confirmGateway(url, token);
   const upstream = new StreamableHTTPClientTransport(url, {
     requestInit: { headers: buildBridgeHeaders(projectDir, token) },
   });

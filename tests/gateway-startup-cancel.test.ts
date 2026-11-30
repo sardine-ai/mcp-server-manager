@@ -25,6 +25,7 @@ vi.mock("../src/services/gateway-token.service.js", () => ({
   GATEWAY_TOKEN_HEADER: "x-mcpsm-gateway-token",
   ensureGatewayToken: () => ({ token: "test-token", created: false }),
   gatewayTokensMatch: (provided: string, expected: string) => provided === expected,
+  gatewayTokenFingerprint: (token: string) => `fp-${token}`,
 }));
 
 import {

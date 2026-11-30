@@ -189,7 +189,9 @@ The gateway only accepts requests that carry this machine's token. mcpsm creates
 - Clients started through `mcpsm bridge` (Claude Desktop, Cursor, Windsurf, VS Code, Claude Code, Codex, Gemini, Antigravity, OpenCode) read the token from the config dir when they start.
 - Kiro and Zed connect by URL, so the token is stored as a header (`x-mcpsm-gateway-token`) in their config.
 
-Upgrading to a version with the token needs no action: the first gateway start rewrites connected clients. Any client that could not be written is reported as a warning, and `mcpsm clients connect <client>` fixes it.
+Upgrading to a version with the token needs no action: the first gateway start rewrites connected clients. Any client that could not be written is reported as a warning, and `mcpsm clients connect <client>` fixes it. Project connections made before a project was registered are not seen by the rewrite, so reconnect those once.
+
+A daemon started with a config dir other than `~/.mcp-manager` leaves the global client files alone; connect those clients from that config dir instead.
 
 The token is per machine. Do not commit a project client config that contains it (`.cursor/mcp.json`, `.zed/settings.json`, `.kiro/settings/mcp.json`), and reconnect that client instead.
 

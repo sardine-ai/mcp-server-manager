@@ -32,6 +32,7 @@ import { getAllowedOrigins } from "./settings.service.js";
 import {
   GATEWAY_TOKEN_HEADER,
   ensureGatewayToken,
+  gatewayTokenFingerprint,
   gatewayTokensMatch,
 } from "./gateway-token.service.js";
 import { ensureGatewayAuth } from "./gateway-auth.service.js";
@@ -850,6 +851,7 @@ export async function startGateway(
         res.end(
           JSON.stringify({
             status: "ok",
+            tokenFingerprint: gatewayTokenFingerprint(gatewayState.authToken),
             servers: gatewayState.connectedServers.size,
             tools: gatewayState.aggregatedTools.length,
             profiles: profileDetails,

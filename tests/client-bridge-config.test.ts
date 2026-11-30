@@ -8,7 +8,9 @@ import { AntigravityStrategy } from "../src/services/clients/antigravity.strateg
 import { ClaudeCodeStrategy } from "../src/services/clients/claude-code.strategy.js";
 import { CodexStrategy } from "../src/services/clients/codex.strategy.js";
 import { CursorStrategy } from "../src/services/clients/cursor.strategy.js";
+import { KiroStrategy } from "../src/services/clients/kiro.strategy.js";
 import { OpenCodeStrategy } from "../src/services/clients/opencode.strategy.js";
+import { ZedStrategy } from "../src/services/clients/zed.strategy.js";
 
 const CLI = path.resolve("bin/cli.js");
 const BRIDGE = { command: process.execPath, args: [CLI, "bridge", "http://localhost:8850/mcp"] };
@@ -151,6 +153,25 @@ describe("client gateway entries", () => {
       command: [process.execPath, CLI, "bridge", "http://localhost:8850/mcp"],
       environment: { MCP_MANAGER_CONFIG_DIR: "/custom/mcpsm" },
     });
+  });
+
+  it("keeps a config that holds the gateway token readable by its owner only", () => {
+    const auth = { token: "gateway-token", configDir: "/custom/mcpsm" };
+
+    const kiro = new KiroStrategy();
+    const kiroPath = path.join(home, ".kiro/settings/mcp.json");
+    expect(kiro.writeConfig(kiro.addGateway({}, 8850, undefined, auth))).toBe(true);
+
+    const zed = new ZedStrategy();
+    const zedPath = zed.getEffectiveConfigPath(process.platform as "darwin" | "linux" | "win32");
+    expect(zed.writeConfig(zed.addGateway({ context_servers: {} }, 8850, undefined, auth))).toBe(
+      true
+    );
+
+    if (process.platform !== "win32" && zedPath) {
+      expect(fs.statSync(kiroPath).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(zedPath).mode & 0o777).toBe(0o600);
+    }
   });
 
   it("runs the CLI with Node directly, so clients without node or mcpsm on PATH can start it", () => {

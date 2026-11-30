@@ -90,3 +90,11 @@ export function gatewayTokensMatch(provided: string, expected: string): boolean 
 
   return crypto.timingSafeEqual(providedBuffer, expectedBuffer);
 }
+
+/**
+ * Public proof that a listener holds the token, without revealing it. The bridge asks for
+ * it before sending the token, so a process squatting the port cannot collect it.
+ */
+export function gatewayTokenFingerprint(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex").slice(0, 32);
+}

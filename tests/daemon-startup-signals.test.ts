@@ -51,6 +51,7 @@ vi.mock("../src/services/gateway-token.service.js", () => ({
   isGatewayTokenSynced: () => true,
   markGatewayTokenSynced: () => undefined,
   gatewayTokensMatch: (provided: string, expected: string) => provided === expected,
+  gatewayTokenFingerprint: (token: string) => `fp-${token}`,
 }));
 
 import {

@@ -4,6 +4,7 @@
  * reconnecting each one by hand.
  */
 
+import path from "path";
 import { getConfigService } from "./config.service.js";
 import { getClientStrategy, getRegisteredClientIds } from "./clients/index.js";
 import { ProjectConnectionsService } from "./project-connections.service.js";
@@ -14,7 +15,8 @@ import type { ClientId, GatewayClientAuth, Platform } from "../types/index.js";
 export function currentGatewayAuth(): GatewayClientAuth | undefined {
   const token = readGatewayToken();
   if (!token) return undefined;
-  return { token, configDir: getConfigService().getPaths().configDir };
+  // Absolute, because the bridge resolves a relative dir from the client's folder
+  return { token, configDir: path.resolve(getConfigService().getPaths().configDir) };
 }
 
 /**

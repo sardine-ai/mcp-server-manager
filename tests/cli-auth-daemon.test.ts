@@ -85,6 +85,10 @@ vi.mock("../src/services/gateway.service.js", () => ({
   runGatewayForeground: mockGateway.runGatewayForeground,
 }));
 
+vi.mock("../src/services/gateway-auth.service.js", () => ({
+  ensureGatewayAuth: () => [],
+}));
+
 describe("CLI auth/daemon commands", () => {
   const remoteServer = {
     id: "remote1",

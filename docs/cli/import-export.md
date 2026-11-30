@@ -44,6 +44,8 @@ mcpsm import servers.json --overwrite
 mcpsm import servers.json --merge
 ```
 
+With `--merge`, a server keeps its stored token, headers, OAuth client and issuer pin only when the imported URL points to the same place. When the URL changes, those credentials belong to the old host and are dropped, so the merged server asks for them again on its next connection.
+
 ### Examples
 
 ```bash

@@ -32,6 +32,7 @@ export interface DaemonHealthResponse {
   servers?: number;
   tools?: number;
   version?: string;
+  selection?: string[];
   error?: string;
 }
 
@@ -241,6 +242,7 @@ export class DaemonService {
         servers?: number;
         tools?: number;
         version?: string;
+        selection?: string[];
       }>(url, {
         timeout: timeoutMs,
         retry: 0,
@@ -251,6 +253,7 @@ export class DaemonService {
         servers: data.servers,
         tools: data.tools,
         version: data.version,
+        selection: data.selection,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -267,11 +270,19 @@ export class DaemonService {
     }
   }
 
-  /** Start daemon */
-  async startDaemon(): Promise<Result & { pid?: number }> {
+  /** Start daemon, optionally reproducing an explicitly selected server set */
+  async startDaemon(serverIds?: string[]): Promise<Result & { pid?: number }> {
     const status = this.isDaemonRunning();
     if (status.running) {
       return { success: false, error: `Daemon already running (PID: ${status.pid})` };
+    }
+
+    // A launch selection cannot travel through the LaunchAgent/systemd unit, which has
+    // fixed arguments; start it directly instead when one was captured
+    const explicitSelection = serverIds && serverIds.length > 0 ? serverIds : undefined;
+
+    if (!explicitSelection && this.runServiceManager("start")) {
+      return this.waitForDaemonPid();
     }
 
     // Check if port is in use by any process
@@ -332,7 +343,10 @@ export class DaemonService {
     // effect after the login shell finishes sourcing profile scripts.
     // This ensures the daemon and child processes use the same Node version.
     const nodeBinDir = path.dirname(process.execPath);
-    const fullCommand = `export PATH="${nodeBinDir}:$PATH" && "${process.execPath}" "${finalCliPath}" daemon start --foreground`;
+    const selectionArgs = explicitSelection
+      ? ` ${explicitSelection.map((id) => `"${id}"`).join(" ")}`
+      : "";
+    const fullCommand = `export PATH="${nodeBinDir}:$PATH" && "${process.execPath}" "${finalCliPath}" daemon start --foreground${selectionArgs}`;
 
     const child: ChildProcess = spawn(shellCommand, ["-l", "-c", fullCommand], {
       detached: true,
@@ -493,6 +507,11 @@ export class DaemonService {
         return { success: true };
       }
 
+      // Preserve an explicitly selected launch set: a plain start would fall back to the
+      // saved selection and silently drop servers named on the original launch
+      const health = await this.checkHealth();
+      const selection = health.selection;
+
       const stopResult = await this.stopDaemon();
       if (!stopResult.success) {
         return { success: false, error: stopResult.error || "Failed to stop daemon" };
@@ -501,7 +520,7 @@ export class DaemonService {
       // Extra wait to ensure port is fully released before starting
       await new Promise((resolve) => setTimeout(resolve, 300));
 
-      return this.startDaemon();
+      return this.startDaemon(selection);
     };
 
     const restartPromise = this.restartLock.then(run, run);

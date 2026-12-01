@@ -119,6 +119,14 @@ describe("Daemon start/stop with auto-start installed", () => {
     expect(commands().filter((c) => c.startsWith("launchctl"))).toEqual([]);
   });
 
+  it("passes an explicit selection to the spawned gateway", async () => {
+    const other = serviceFor("other");
+    expect(await other.startDaemon(["fs", "git"])).toEqual({ success: true, pid: 4321 });
+    const fullCommand = spawn.mock.calls[0][1][2] as string;
+    expect(fullCommand).toContain('daemon start --foreground "fs" "git"');
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
   it("runs the LaunchAgent with the config dir it was enabled from", () => {
     const plist = fs.readFileSync(
       path.join(root, "Library/LaunchAgents/com.mcpsm.gateway.plist"),

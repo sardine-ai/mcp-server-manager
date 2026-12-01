@@ -333,7 +333,7 @@ Daemon Management:
 ### Features
 
 - Start/stop daemon (uses the current selection and tool filters)
-- Restart the daemon to load the installed CLI version
+- Restart the daemon to load the installed CLI version, keeping the servers it was explicitly started with
 - Warns when the running daemon version differs from the installed CLI
 - Refresh daemon after config changes
 - View or clear logs

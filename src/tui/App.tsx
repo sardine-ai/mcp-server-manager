@@ -14,6 +14,7 @@ import { getAuthService } from "../services/auth.service.js";
 import { getVersionService } from "../services/version.service.js";
 import { createLogger } from "../shared/logger.js";
 import { formatTokens } from "../shared/formatters.js";
+import { evaluateDaemonVersion } from "../shared/version-report.js";
 import type { LocalServer, RemoteServer, ServerToolFilter, Settings } from "../types/index.js";
 import { VERSION } from "../shared/version.js";
 import { getEnabledTokenTotal } from "./utils/tokenTotals.js";
@@ -79,6 +80,7 @@ interface AppState {
   editTarget?: { server: LocalServer | RemoteServer; type: "local" | "remote" };
   settingsInitialKey?: keyof Settings;
   versionInfo?: { current: string; latest: string; hasUpdate: boolean; installCommand: string };
+  daemonVersionWarning?: string;
 }
 
 interface AppProps {
@@ -286,17 +288,29 @@ export function App({ onExit }: AppProps): React.ReactElement {
     };
   }, [refreshDaemonIfRunning]);
 
-  // Check for version updates on mount
+  // Check for version updates and daemon version on mount
   useEffect(() => {
     let isMounted = true;
 
     const checkVersion = async (): Promise<void> => {
       const versionService = getVersionService();
       try {
-        const versionInfo = await versionService.checkForUpdate();
-        if (isMounted && versionInfo.hasUpdate) {
-          setState((prev) => ({ ...prev, versionInfo }));
-        }
+        const [versionInfo, daemonStatus] = await Promise.all([
+          versionService.checkForUpdate(),
+          daemonService.getStatus(),
+        ]);
+        if (!isMounted) return;
+
+        const daemonCheck = evaluateDaemonVersion(VERSION, {
+          running: daemonStatus.running,
+          version: daemonStatus.health?.version,
+        });
+
+        setState((prev) => ({
+          ...prev,
+          versionInfo: versionInfo.hasUpdate ? versionInfo : prev.versionInfo,
+          daemonVersionWarning: daemonCheck.status ? undefined : daemonCheck.info,
+        }));
       } catch (error) {
         log.debug("Failed to check version:", error);
       }
@@ -307,7 +321,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [daemonService]);
 
   // Create unified server list
   const unifiedServers = React.useMemo((): UnifiedServer[] => {
@@ -951,6 +965,24 @@ export function App({ onExit }: AppProps): React.ReactElement {
             latestVersion={state.versionInfo.latest}
             installCommand={state.versionInfo.installCommand}
           />
+        </Box>
+      )}
+
+      {/* Daemon version banner */}
+      {state.screen === "main" && state.daemonVersionWarning && (
+        <Box marginX={contentMargin} marginTop={1}>
+          <Box
+            paddingX={2}
+            borderStyle="round"
+            borderColor={theme.colors.warning}
+            flexDirection="row"
+            gap={1}
+          >
+            <Text color={theme.colors.warning} bold>
+              ⚠
+            </Text>
+            <Text>{state.daemonVersionWarning}. Press Enter to manage the daemon.</Text>
+          </Box>
         </Box>
       )}
 

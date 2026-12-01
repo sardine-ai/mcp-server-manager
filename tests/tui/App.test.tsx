@@ -12,6 +12,7 @@ import {
   mockClientService,
   mockSettingsService,
   mockDaemonService,
+  mockDaemonStatus,
   mockImportExportService,
   sampleLocalServers,
   sampleRemoteServers,
@@ -53,7 +54,19 @@ vi.mock("../../src/shared/formatters.js", () => ({
   outputJson: vi.fn(),
 }));
 
+vi.mock("../../src/services/version.service.js", () => ({
+  getVersionService: vi.fn(() => ({
+    checkForUpdate: vi.fn(async () => ({
+      current: "0.0.0",
+      latest: "0.0.0",
+      hasUpdate: false,
+      installCommand: "npm install -g mcp-server-manager",
+    })),
+  })),
+}));
+
 import { App } from "../../src/tui/App.js";
+import { VERSION } from "../../src/shared/version.js";
 
 describe("App Component", () => {
   beforeEach(() => {
@@ -542,6 +555,65 @@ describe("Profile Switching", () => {
     await waitForStateUpdate();
 
     expect(mockProfileService.addServer).toHaveBeenCalledWith("dev", "server2");
+  });
+});
+
+describe("Daemon Version Check", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockConfigService.getLocalServers.mockReturnValue([]);
+    mockConfigService.getRemoteServers.mockReturnValue([]);
+    mockDaemonService.getStatus.mockResolvedValue(mockDaemonStatus);
+  });
+
+  it("should warn when the daemon version differs from the CLI", async () => {
+    mockDaemonService.getStatus.mockResolvedValue({
+      ...mockDaemonStatus,
+      running: true,
+      health: { status: "ok", version: "0.0.1" },
+    });
+
+    const { lastFrame } = render(<App />);
+
+    await waitForStateUpdate(200);
+
+    expect(lastFrame()).toContain("Press Enter to manage the daemon");
+  });
+
+  it("should warn when the daemon reports no version", async () => {
+    mockDaemonService.getStatus.mockResolvedValue({
+      ...mockDaemonStatus,
+      running: true,
+      health: { status: "ok" },
+    });
+
+    const { lastFrame } = render(<App />);
+
+    await waitForStateUpdate(200);
+
+    expect(lastFrame()).toContain("older than this CLI");
+  });
+
+  it("should not warn when the daemon version matches the CLI", async () => {
+    mockDaemonService.getStatus.mockResolvedValue({
+      ...mockDaemonStatus,
+      running: true,
+      health: { status: "ok", version: VERSION },
+    });
+
+    const { lastFrame } = render(<App />);
+
+    await waitForStateUpdate(200);
+
+    expect(lastFrame()).not.toContain("Press Enter to manage the daemon");
+  });
+
+  it("should not warn when the daemon is not running", async () => {
+    const { lastFrame } = render(<App />);
+
+    await waitForStateUpdate(200);
+
+    expect(lastFrame()).not.toContain("Press Enter to manage the daemon");
   });
 });
 

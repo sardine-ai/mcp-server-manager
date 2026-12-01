@@ -319,6 +319,7 @@ Daemon Management:
   Status: ● Running (PID: 1234) | Port: 8850 | Auto-start: disabled
 
   → Start Daemon
+    Restart Daemon
     Refresh Daemon
     Stop Daemon
     View Logs
@@ -332,6 +333,8 @@ Daemon Management:
 ### Features
 
 - Start/stop daemon (uses the current selection and tool filters)
+- Restart the daemon to load the installed CLI version
+- Warns when the running daemon version differs from the installed CLI
 - Refresh daemon after config changes
 - View or clear logs
 - Toggle auto-start

@@ -839,6 +839,7 @@ export async function startGateway(
         res.end(
           JSON.stringify({
             status: "ok",
+            version: VERSION,
             servers: gatewayState.connectedServers.size,
             tools: gatewayState.aggregatedTools.length,
             profiles: profileDetails,

@@ -4,14 +4,23 @@ import os from "os";
 import path from "path";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render } from "../setup.js";
-import { mockConfigService, mockDaemonService, waitForStateUpdate, KEYS } from "../setup.js";
+import {
+  mockConfigService,
+  mockDaemonService,
+  mockDaemonStatus,
+  waitForStateUpdate,
+  KEYS,
+} from "../setup.js";
 
 // Setup mocks before importing component
 vi.mock("../../../src/services/daemon.service.js", () => ({
   getDaemonService: vi.fn(() => mockDaemonService),
+  STARTUP_HEALTH_CHECK_MAX_ATTEMPTS: 2,
+  STARTUP_HEALTH_CHECK_INTERVAL_MS: 1,
 }));
 
 import { DaemonScreen } from "../../../src/tui/screens/DaemonScreen.js";
+import { VERSION } from "../../../src/shared/version.js";
 
 describe("DaemonScreen", () => {
   const mockOnBack = vi.fn();
@@ -46,6 +55,7 @@ describe("DaemonScreen", () => {
       const { lastFrame } = render(<DaemonScreen onBack={mockOnBack} />);
 
       expect(lastFrame()).toContain("Start Daemon");
+      expect(lastFrame()).toContain("Restart Daemon");
       expect(lastFrame()).toContain("Stop Daemon");
       expect(lastFrame()).toContain("View Logs");
     });
@@ -107,11 +117,26 @@ describe("DaemonScreen", () => {
       expect(mockDaemonService.startDaemon).toHaveBeenCalled();
     });
 
-    it("refreshes daemon when Refresh is selected", async () => {
+    it("restarts daemon when Restart is selected", async () => {
+      mockDaemonService.isDaemonRunning.mockReturnValue({ running: true, pid: 12345 });
+
       const { stdin } = render(<DaemonScreen onBack={mockOnBack} />);
 
       stdin.write(KEYS.DOWN);
       await waitForStateUpdate();
+      stdin.write(KEYS.ENTER);
+      await waitForStateUpdate(200);
+
+      expect(mockDaemonService.restartDaemonSafely).toHaveBeenCalled();
+    });
+
+    it("refreshes daemon when Refresh is selected", async () => {
+      const { stdin } = render(<DaemonScreen onBack={mockOnBack} />);
+
+      for (let i = 0; i < 2; i++) {
+        stdin.write(KEYS.DOWN);
+        await waitForStateUpdate();
+      }
       stdin.write(KEYS.ENTER);
       await waitForStateUpdate();
 
@@ -124,7 +149,7 @@ describe("DaemonScreen", () => {
       fs.writeFileSync(logPath, "old logs");
 
       const { stdin, lastFrame } = render(<DaemonScreen onBack={mockOnBack} />);
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 5; i++) {
         stdin.write(KEYS.DOWN);
         await waitForStateUpdate();
       }
@@ -141,7 +166,7 @@ describe("DaemonScreen", () => {
       const { stdin } = render(<DaemonScreen onBack={mockOnBack} />);
 
       // Navigate to startup option (Enable Auto-start is later in the list)
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 6; i++) {
         stdin.write(KEYS.DOWN);
         await waitForStateUpdate();
       }
@@ -180,6 +205,37 @@ describe("DaemonScreen", () => {
       await waitForStateUpdate();
 
       expect(lastFrame()).toMatch(/healthy/i);
+    });
+  });
+
+  describe("Version Warning", () => {
+    it("should warn when the daemon version differs from the CLI", async () => {
+      mockDaemonService.getStatus.mockResolvedValue({
+        ...mockDaemonStatus,
+        running: true,
+        health: { status: "ok", version: "0.0.1" },
+      });
+
+      const { lastFrame } = render(<DaemonScreen onBack={mockOnBack} />);
+
+      await waitForStateUpdate();
+
+      expect(lastFrame()).toContain("daemon v0.0.1");
+      expect(lastFrame()).toContain("Restart the daemon to load the installed version");
+    });
+
+    it("should not warn when the daemon version matches the CLI", async () => {
+      mockDaemonService.getStatus.mockResolvedValue({
+        ...mockDaemonStatus,
+        running: true,
+        health: { status: "ok", version: VERSION },
+      });
+
+      const { lastFrame } = render(<DaemonScreen onBack={mockOnBack} />);
+
+      await waitForStateUpdate();
+
+      expect(lastFrame()).not.toContain("Restart the daemon to load the installed version");
     });
   });
 

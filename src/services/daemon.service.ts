@@ -27,6 +27,7 @@ export interface DaemonHealthResponse {
   status: "ok" | "error";
   servers?: number;
   tools?: number;
+  version?: string;
   error?: string;
 }
 
@@ -231,7 +232,12 @@ export class DaemonService {
     const url = `http://localhost:${port}/health`;
 
     try {
-      const data = await ofetch<{ status: string; servers?: number; tools?: number }>(url, {
+      const data = await ofetch<{
+        status: string;
+        servers?: number;
+        tools?: number;
+        version?: string;
+      }>(url, {
         timeout: timeoutMs,
         retry: 0,
       });
@@ -240,6 +246,7 @@ export class DaemonService {
         status: data.status === "ok" ? "ok" : "error",
         servers: data.servers,
         tools: data.tools,
+        version: data.version,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

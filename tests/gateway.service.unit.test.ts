@@ -359,6 +359,7 @@ describe("GatewayService unit coverage", () => {
     const health = await fetch(`http://127.0.0.1:${port}/health`);
     await expect(health.json()).resolves.toEqual({
       status: "ok",
+      version: expect.any(String),
       servers: 3,
       tools: 3,
       profiles: {

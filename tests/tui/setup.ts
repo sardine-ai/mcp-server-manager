@@ -156,21 +156,36 @@ export const mockSettingsService = {
 };
 
 // Mock daemon service
+interface MockDaemonStatus {
+  running: boolean;
+  pid: number | null;
+  port: number;
+  startupEnabled: boolean;
+  logFile: string;
+  healthy: boolean;
+  health: { status: "ok" | "error"; version?: string };
+}
+
+export const mockDaemonStatus: MockDaemonStatus = {
+  running: false,
+  pid: null,
+  port: 8850,
+  startupEnabled: false,
+  logFile: "/tmp/daemon.log",
+  healthy: false,
+  health: { status: "ok" },
+};
+
 export const mockDaemonService = {
-  getStatus: vi.fn(() =>
-    Promise.resolve({
-      running: false,
-      pid: null,
-      port: 8850,
-      startupEnabled: false,
-      logFile: "/tmp/daemon.log",
-      healthy: false,
-    })
-  ),
-  isDaemonRunning: vi.fn(() => ({ running: false, pid: null })),
+  getStatus: vi.fn(() => Promise.resolve(mockDaemonStatus)),
+  isDaemonRunning: vi.fn((): { running: boolean; pid: number | null } => ({
+    running: false,
+    pid: null,
+  })),
   checkHealth: vi.fn(() => Promise.resolve({ status: "ok", servers: 0, tools: 0 })),
   refreshDaemon: vi.fn(() => Promise.resolve({ success: true })),
   startDaemon: vi.fn(() => ({ success: true, pid: 12345 })),
+  restartDaemonSafely: vi.fn(() => Promise.resolve({ success: true, pid: 12345 })),
   stopDaemon: vi.fn(() => ({ success: true })),
   enableStartup: vi.fn(() => ({ success: true })),
   disableStartup: vi.fn(() => ({ success: true })),

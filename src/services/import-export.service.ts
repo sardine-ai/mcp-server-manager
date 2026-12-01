@@ -78,6 +78,138 @@ function normalizeHeaders(headers: unknown): Record<string, string> | undefined 
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
 
+/** Intelligently merge two servers, combining non-conflicting fields */
+function mergeServerFields(
+  existing: LocalServer | RemoteServer,
+  incoming: ImportedServer
+): LocalServer | RemoteServer {
+  const isLocal = "command" in existing;
+
+  if (isLocal) {
+    const existingLocal = existing as LocalServer;
+    // For local servers, prefer incoming command/args but merge env
+    const mergedEnv = {
+      ...(existingLocal.env || {}),
+      ...(incoming.env || {}),
+    };
+
+    return {
+      id: existingLocal.id,
+      name: incoming.name || existingLocal.name,
+      command: incoming.command || existingLocal.command,
+      args: incoming.args !== undefined ? incoming.args : existingLocal.args,
+      env: Object.keys(mergedEnv).length > 0 ? mergedEnv : undefined,
+    } as LocalServer;
+  } else {
+    const existingRemote = existing as RemoteServer;
+    const mergedHeaders = {
+      ...(existingRemote.headers || {}),
+      ...(incoming.headers || {}),
+    };
+    // For remote servers, prefer incoming URL but keep existing token if not provided
+    return {
+      id: existingRemote.id,
+      name: incoming.name || existingRemote.name,
+      url: incoming.url || existingRemote.url,
+      type: incoming.type || existingRemote.type,
+      headers: Object.keys(mergedHeaders).length > 0 ? mergedHeaders : undefined,
+      bearerToken: incoming.bearerToken || existingRemote.bearerToken,
+    } as RemoteServer;
+  }
+}
+
+function applyImportDecisions(
+  servers: ImportedServer[],
+  decisions: Map<string, ConflictResolution>
+) {
+  const configService = getConfigService();
+  const results: MergeResults = { added: 0, skipped: 0, updated: 0, merged: 0 };
+
+  for (const server of servers) {
+    const decision = decisions.get(server.id) || "skip";
+
+    if (server.serverType === "remote") {
+      if (!server.url) {
+        console.warn(`Skipping remote server ${server.id}: missing URL`);
+        results.skipped++;
+        continue;
+      }
+
+      const existing = configService.findRemoteServer(server.id);
+
+      if (existing) {
+        if (decision === "overwrite") {
+          configService.updateRemoteServer(server.id, {
+            name: server.name || server.id,
+            url: server.url,
+            type: (server.type || "http") as TransportType,
+            headers: server.headers,
+            bearerToken: server.bearerToken,
+          });
+          results.updated++;
+        } else if (decision === "merge") {
+          const mergedServer = mergeServerFields(existing, server) as RemoteServer;
+          configService.updateRemoteServer(server.id, mergedServer);
+          if (results.merged !== undefined) {
+            results.merged++;
+          }
+        } else {
+          results.skipped++;
+        }
+      } else {
+        configService.addRemoteServer({
+          id: server.id,
+          name: server.name || server.id,
+          url: server.url,
+          type: (server.type || "http") as TransportType,
+          headers: server.headers,
+          bearerToken: server.bearerToken,
+        });
+        results.added++;
+      }
+    } else {
+      if (!server.command) {
+        console.warn(`Skipping local server ${server.id}: missing command`);
+        results.skipped++;
+        continue;
+      }
+
+      const existing = configService.findLocalServer(server.id);
+
+      if (existing) {
+        if (decision === "overwrite") {
+          configService.updateLocalServer(server.id, {
+            name: server.name || server.id,
+            command: server.command,
+            args: server.args || [],
+            env: server.env,
+          });
+          results.updated++;
+        } else if (decision === "merge") {
+          const mergedServer = mergeServerFields(existing, server) as LocalServer;
+          configService.updateLocalServer(server.id, mergedServer);
+          if (results.merged !== undefined) {
+            results.merged++;
+          }
+        } else {
+          results.skipped++;
+        }
+      } else {
+        configService.addLocalServer({
+          id: server.id,
+          name: server.name || server.id,
+          command: server.command,
+          args: server.args || [],
+          env: server.env,
+        });
+        results.added++;
+      }
+    }
+  }
+
+  return results;
+}
+
 /** Import/Export service class */
 export class ImportExportService {
   /** Parse import data and auto-detect format */
@@ -440,137 +572,12 @@ export class ImportExportService {
     };
   }
 
-  /** Intelligently merge two servers, combining non-conflicting fields */
-  private mergeServerFields(
-    existing: LocalServer | RemoteServer,
-    incoming: ImportedServer
-  ): LocalServer | RemoteServer {
-    const isLocal = "command" in existing;
-
-    if (isLocal) {
-      const existingLocal = existing as LocalServer;
-      // For local servers, prefer incoming command/args but merge env
-      const mergedEnv = {
-        ...(existingLocal.env || {}),
-        ...(incoming.env || {}),
-      };
-
-      return {
-        id: existingLocal.id,
-        name: incoming.name || existingLocal.name,
-        command: incoming.command || existingLocal.command,
-        args: incoming.args !== undefined ? incoming.args : existingLocal.args,
-        env: Object.keys(mergedEnv).length > 0 ? mergedEnv : undefined,
-      } as LocalServer;
-    } else {
-      const existingRemote = existing as RemoteServer;
-      const mergedHeaders = {
-        ...(existingRemote.headers || {}),
-        ...(incoming.headers || {}),
-      };
-      // For remote servers, prefer incoming URL but keep existing token if not provided
-      return {
-        id: existingRemote.id,
-        name: incoming.name || existingRemote.name,
-        url: incoming.url || existingRemote.url,
-        type: incoming.type || existingRemote.type,
-        headers: Object.keys(mergedHeaders).length > 0 ? mergedHeaders : undefined,
-        bearerToken: incoming.bearerToken || existingRemote.bearerToken,
-      } as RemoteServer;
-    }
-  }
-
   /** Merge servers into config with per-server conflict decisions */
   mergeServersWithDecisions(
     servers: ImportedServer[],
     decisions: Map<string, ConflictResolution> = new Map()
   ): MergeResults {
-    const configService = getConfigService();
-    const results: MergeResults = { added: 0, skipped: 0, updated: 0, merged: 0 };
-
-    for (const server of servers) {
-      const decision = decisions.get(server.id) || "skip";
-
-      if (server.serverType === "remote") {
-        if (!server.url) {
-          console.warn(`Skipping remote server ${server.id}: missing URL`);
-          results.skipped++;
-          continue;
-        }
-
-        const existing = configService.findRemoteServer(server.id);
-
-        if (existing) {
-          if (decision === "overwrite") {
-            configService.updateRemoteServer(server.id, {
-              name: server.name || server.id,
-              url: server.url,
-              type: (server.type || "http") as TransportType,
-              headers: server.headers,
-              bearerToken: server.bearerToken,
-            });
-            results.updated++;
-          } else if (decision === "merge") {
-            const mergedServer = this.mergeServerFields(existing, server) as RemoteServer;
-            configService.updateRemoteServer(server.id, mergedServer);
-            if (results.merged !== undefined) {
-              results.merged++;
-            }
-          } else {
-            results.skipped++;
-          }
-        } else {
-          configService.addRemoteServer({
-            id: server.id,
-            name: server.name || server.id,
-            url: server.url,
-            type: (server.type || "http") as TransportType,
-            headers: server.headers,
-            bearerToken: server.bearerToken,
-          });
-          results.added++;
-        }
-      } else {
-        if (!server.command) {
-          console.warn(`Skipping local server ${server.id}: missing command`);
-          results.skipped++;
-          continue;
-        }
-
-        const existing = configService.findLocalServer(server.id);
-
-        if (existing) {
-          if (decision === "overwrite") {
-            configService.updateLocalServer(server.id, {
-              name: server.name || server.id,
-              command: server.command,
-              args: server.args || [],
-              env: server.env,
-            });
-            results.updated++;
-          } else if (decision === "merge") {
-            const mergedServer = this.mergeServerFields(existing, server) as LocalServer;
-            configService.updateLocalServer(server.id, mergedServer);
-            if (results.merged !== undefined) {
-              results.merged++;
-            }
-          } else {
-            results.skipped++;
-          }
-        } else {
-          configService.addLocalServer({
-            id: server.id,
-            name: server.name || server.id,
-            command: server.command,
-            args: server.args || [],
-            env: server.env,
-          });
-          results.added++;
-        }
-      }
-    }
-
-    return results;
+    return applyImportDecisions(servers, decisions);
   }
 
   /** Merge servers into config */
@@ -579,7 +586,7 @@ export class ImportExportService {
     if (options.overwrite) {
       for (const { id } of servers) decisions.set(id, "overwrite");
     }
-    return this.mergeServersWithDecisions(servers, decisions);
+    return applyImportDecisions(servers, decisions);
   }
 
   /** Export to JSON format (Claude Desktop / Cursor compatible) */

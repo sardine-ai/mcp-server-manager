@@ -36,6 +36,21 @@ describe("Daemon start/stop with auto-start installed", () => {
     execSync.mockClear();
   };
 
+  /** Respond to `ps` as if the daemon process were running */
+  const psShowsDaemon = () => {
+    execSync.mockImplementation((command: string) => {
+      if (command.startsWith("ps ")) {
+        return "node /pkg/bin/cli.js daemon start --foreground";
+      }
+      return "";
+    });
+  };
+
+  /** Record the daemon PID as the daemon itself would, once it is running */
+  const recordPid = (pid: number) => {
+    fs.writeFileSync(path.join(root, "default", "daemon.pid"), String(pid));
+  };
+
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "mcpsm-daemon-svc-"));
     vi.spyOn(os, "homedir").mockReturnValue(root);
@@ -53,12 +68,33 @@ describe("Daemon start/stop with auto-start installed", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("starts through launchd instead of spawning a second gateway", async () => {
-    expect(await service.startDaemon()).toEqual({ success: true });
+  it("starts through launchd and reports the PID the daemon recorded", async () => {
+    psShowsDaemon();
+    execSync.mockImplementation((command: string) => {
+      if (command.includes("kickstart")) {
+        recordPid(4321);
+        return "";
+      }
+      if (command.startsWith("ps ")) {
+        return "node /pkg/bin/cli.js daemon start --foreground";
+      }
+      return "";
+    });
+
+    expect(await service.startDaemon()).toEqual({ success: true, pid: 4321 });
     const launchctl = commands().filter((c) => c.startsWith("launchctl"));
     expect(launchctl[0]).toMatch(/^launchctl bootstrap gui\/-?\d+ ".*com\.mcpsm\.gateway\.plist"$/);
     expect(launchctl[1]).toMatch(LABEL);
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("still succeeds through launchd when the daemon is slow to record its PID", async () => {
+    vi.useFakeTimers();
+    const started = service.startDaemon();
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(await started).toEqual({ success: true });
+    expect(spawn).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it("boots the job out on stop so KeepAlive doesn't respawn it", async () => {
@@ -99,7 +135,19 @@ describe("Daemon start/stop with auto-start installed", () => {
     expect(unit).toContain(`StandardOutput=append:${service.getLogFilePath()}\n`);
     expect(unit).toContain(`Environment="MCP_MANAGER_CONFIG_DIR=${path.join(root, "default")}"`);
 
-    expect(await service.startDaemon()).toEqual({ success: true });
+    psShowsDaemon();
+    execSync.mockImplementation((command: string) => {
+      if (command === "systemctl --user start mcpsm") {
+        recordPid(4321);
+        return "";
+      }
+      if (command.startsWith("ps ")) {
+        return "node /pkg/bin/cli.js daemon start --foreground";
+      }
+      return "";
+    });
+
+    expect(await service.startDaemon()).toEqual({ success: true, pid: 4321 });
     expect(commands()).toContain("systemctl --user start mcpsm");
     expect(spawn).not.toHaveBeenCalled();
     expect(await service.stopDaemon()).toEqual({ success: true });

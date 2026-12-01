@@ -270,10 +270,13 @@ vi.mock("../../src/services/settings.service.js", () => ({
   resetSettingsService: vi.fn(),
 }));
 
-vi.mock("../../src/services/daemon.service.js", () => ({
+vi.mock("../../src/services/daemon.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/services/daemon.service.js")>()),
   getDaemonService: vi.fn(() => mockDaemonService),
   DaemonService: vi.fn(() => mockDaemonService),
   resetDaemonService: vi.fn(),
+  STARTUP_HEALTH_CHECK_MAX_ATTEMPTS: 2,
+  STARTUP_HEALTH_CHECK_INTERVAL_MS: 1,
 }));
 
 vi.mock("../../src/services/auth.service.js", () => ({

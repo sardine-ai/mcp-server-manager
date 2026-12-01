@@ -12,12 +12,7 @@ import {
   KEYS,
 } from "../setup.js";
 
-// Setup mocks before importing component
-vi.mock("../../../src/services/daemon.service.js", () => ({
-  getDaemonService: vi.fn(() => mockDaemonService),
-  STARTUP_HEALTH_CHECK_MAX_ATTEMPTS: 2,
-  STARTUP_HEALTH_CHECK_INTERVAL_MS: 1,
-}));
+// The daemon service mock comes from ../setup.js, including the health check constants
 
 import { DaemonScreen } from "../../../src/tui/screens/DaemonScreen.js";
 import { VERSION } from "../../../src/shared/version.js";
@@ -115,6 +110,7 @@ describe("DaemonScreen", () => {
 
       // Should have called startDaemon
       expect(mockDaemonService.startDaemon).toHaveBeenCalled();
+      expect(mockDaemonService.checkHealth).toHaveBeenCalled();
     });
 
     it("restarts daemon when Restart is selected", async () => {
@@ -128,6 +124,21 @@ describe("DaemonScreen", () => {
       await waitForStateUpdate(200);
 
       expect(mockDaemonService.restartDaemonSafely).toHaveBeenCalled();
+    });
+
+    it("reports a restart without a PID when the daemon did not report one", async () => {
+      mockDaemonService.isDaemonRunning.mockReturnValue({ running: true, pid: 12345 });
+      mockDaemonService.restartDaemonSafely.mockResolvedValueOnce({ success: true });
+
+      const { stdin, lastFrame } = render(<DaemonScreen onBack={mockOnBack} />);
+
+      stdin.write(KEYS.DOWN);
+      await waitForStateUpdate();
+      stdin.write(KEYS.ENTER);
+      await waitForStateUpdate(200);
+
+      expect(lastFrame()).toContain("Daemon restarted and healthy");
+      expect(lastFrame()).not.toContain("undefined");
     });
 
     it("refreshes daemon when Refresh is selected", async () => {

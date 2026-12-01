@@ -22,6 +22,10 @@ const REFRESH_HEALTH_CHECK_RETRY_DELAY_MS = 100;
 export const STARTUP_HEALTH_CHECK_MAX_ATTEMPTS = 30;
 export const STARTUP_HEALTH_CHECK_INTERVAL_MS = 500;
 
+/** How long startDaemon waits for a service-manager-started daemon to record its PID */
+export const DAEMON_PID_POLL_ATTEMPTS = 20;
+export const DAEMON_PID_POLL_INTERVAL_MS = 250;
+
 /** Health check response from the daemon */
 export interface DaemonHealthResponse {
   status: "ok" | "error";
@@ -303,7 +307,7 @@ export class DaemonService {
     }
 
     if (this.runServiceManager("start")) {
-      return { success: true };
+      return this.waitForDaemonPid();
     }
 
     // Find the CLI path - using import.meta.url for ES modules
@@ -344,6 +348,21 @@ export class DaemonService {
     }
 
     return { success: false, error: "Failed to start daemon process" };
+  }
+
+  /**
+   * The service manager starts the daemon asynchronously; give it a moment to
+   * record its PID so callers can show it.
+   */
+  private async waitForDaemonPid(): Promise<Result & { pid?: number }> {
+    for (let i = 0; i < DAEMON_PID_POLL_ATTEMPTS; i++) {
+      await new Promise((resolve) => setTimeout(resolve, DAEMON_PID_POLL_INTERVAL_MS));
+      const status = this.isDaemonRunning();
+      if (status.pid) {
+        return { success: true, pid: status.pid };
+      }
+    }
+    return { success: true };
   }
 
   /**

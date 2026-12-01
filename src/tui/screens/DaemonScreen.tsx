@@ -29,7 +29,11 @@ interface MenuOption {
 
 const MENU_OPTIONS: MenuOption[] = [
   { id: "start", label: "Start Daemon", description: "Start the gateway daemon" },
-  { id: "restart", label: "Restart Daemon", description: "Stop and start to load the installed code" },
+  {
+    id: "restart",
+    label: "Restart Daemon",
+    description: "Stop and start to load the installed code",
+  },
   { id: "refresh", label: "Refresh Daemon", description: "Reload servers and tools from config" },
   { id: "stop", label: "Stop Daemon", description: "Stop the running daemon" },
   { id: "logs", label: "View Logs", description: "View recent daemon logs" },
@@ -41,6 +45,8 @@ const MENU_OPTIONS: MenuOption[] = [
 interface DaemonScreenProps {
   onBack: () => void;
 }
+
+const pidLabel = (pid?: number): string => (pid ? ` (PID: ${pid})` : "");
 
 export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement {
   const { theme } = useTheme();
@@ -69,7 +75,12 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
 
   // Mutation for starting daemon - waits until healthy
   const startMutation = useMutation({
-    mutationFn: async (): Promise<{ success: boolean; pid?: number; healthy?: boolean; error?: string }> => {
+    mutationFn: async (): Promise<{
+      success: boolean;
+      pid?: number;
+      healthy?: boolean;
+      error?: string;
+    }> => {
       const startResult = await daemonService.startDaemon();
       if (!startResult.success) {
         return { success: false, error: startResult.error };
@@ -82,16 +93,27 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
       }
 
       // Started but never became healthy
-      return { success: true, pid: startResult.pid, healthy: false, error: "Health check timed out" };
+      return {
+        success: true,
+        pid: startResult.pid,
+        healthy: false,
+        error: "Health check timed out",
+      };
     },
     onSuccess: (result) => {
       setView("action");
       if (!result.success) {
         setActionResult({ success: false, message: `Failed: ${result.error}` });
       } else if (result.healthy) {
-        setActionResult({ success: true, message: `Daemon started and healthy (PID: ${result.pid})` });
+        setActionResult({
+          success: true,
+          message: `Daemon started and healthy${pidLabel(result.pid)}`,
+        });
       } else {
-        setActionResult({ success: false, message: `Daemon started (PID: ${result.pid}) but not healthy: ${result.error}` });
+        setActionResult({
+          success: false,
+          message: `Daemon started${pidLabel(result.pid)} but not healthy: ${result.error}`,
+        });
       }
       queryClient.invalidateQueries({ queryKey: ["daemon-status"] });
     },
@@ -99,7 +121,12 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
 
   // Mutation for restarting daemon - waits until healthy
   const restartMutation = useMutation({
-    mutationFn: async (): Promise<{ success: boolean; pid?: number; healthy?: boolean; error?: string }> => {
+    mutationFn: async (): Promise<{
+      success: boolean;
+      pid?: number;
+      healthy?: boolean;
+      error?: string;
+    }> => {
       const restartResult = await daemonService.restartDaemonSafely();
       if (!restartResult.success) {
         return { success: false, error: restartResult.error };
@@ -109,7 +136,6 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
       if (healthy) {
         return { success: true, pid: restartResult.pid, healthy: true };
       }
-
       return {
         success: true,
         pid: restartResult.pid,
@@ -124,12 +150,12 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
       } else if (result.healthy) {
         setActionResult({
           success: true,
-          message: `Daemon restarted and healthy (PID: ${result.pid})`,
+          message: `Daemon restarted and healthy${pidLabel(result.pid)}`,
         });
       } else {
         setActionResult({
           success: false,
-          message: `Daemon restarted (PID: ${result.pid}) but not healthy: ${result.error}`,
+          message: `Daemon restarted${pidLabel(result.pid)} but not healthy: ${result.error}`,
         });
       }
       queryClient.invalidateQueries({ queryKey: ["daemon-status"] });

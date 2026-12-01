@@ -20,6 +20,13 @@ describe("evaluateDaemonVersion", () => {
     });
   });
 
+  it("holds the verdict while the daemon is not responding", () => {
+    expect(evaluateDaemonVersion("2.8.0", { running: true, healthy: false })).toEqual({
+      status: true,
+      info: "not responding yet",
+    });
+  });
+
   it("flags a daemon that reports no version", () => {
     const result = evaluateDaemonVersion("2.8.0", { running: true });
 

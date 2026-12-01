@@ -350,6 +350,7 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
   const daemonCheck = status
     ? evaluateDaemonVersion(VERSION, {
         running: status.running,
+        healthy: status.healthy,
         version: status.health?.version,
       })
     : null;

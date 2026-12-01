@@ -440,7 +440,8 @@ describe("Profile Switching", () => {
     // "dev" profile only includes server1 and remote1
     mockProfileService.getProfile.mockImplementation((id: string) => {
       if (id === "default") return { name: "Default", servers: [], remoteServers: [] };
-      if (id === "dev") return { name: "Development", servers: ["server1"], remoteServers: ["remote1"] };
+      if (id === "dev")
+        return { name: "Development", servers: ["server1"], remoteServers: ["remote1"] };
       return null;
     });
     // Token data: server1=1000, server2=2000, server3=3000, remote1=500, remote2=700
@@ -570,6 +571,7 @@ describe("Daemon Version Check", () => {
     mockDaemonService.getStatus.mockResolvedValue({
       ...mockDaemonStatus,
       running: true,
+      healthy: true,
       health: { status: "ok", version: "0.0.1" },
     });
 
@@ -584,6 +586,7 @@ describe("Daemon Version Check", () => {
     mockDaemonService.getStatus.mockResolvedValue({
       ...mockDaemonStatus,
       running: true,
+      healthy: true,
       health: { status: "ok" },
     });
 
@@ -592,6 +595,20 @@ describe("Daemon Version Check", () => {
     await waitForStateUpdate(200);
 
     expect(lastFrame()).toContain("older than this CLI");
+  });
+
+  it("should not warn while the daemon is running but not responding", async () => {
+    mockDaemonService.getStatus.mockResolvedValue({
+      ...mockDaemonStatus,
+      running: true,
+      health: { status: "ok", version: "0.0.1" },
+    });
+
+    const { lastFrame } = render(<App />);
+
+    await waitForStateUpdate(200);
+
+    expect(lastFrame()).not.toContain("Press Enter to manage the daemon");
   });
 
   it("should not warn when the daemon version matches the CLI", async () => {
@@ -612,6 +629,46 @@ describe("Daemon Version Check", () => {
     const { lastFrame } = render(<App />);
 
     await waitForStateUpdate(200);
+
+    expect(lastFrame()).not.toContain("Press Enter to manage the daemon");
+  });
+
+  it("should clear the banner after restarting the daemon", async () => {
+    mockDaemonService.getStatus.mockResolvedValue({
+      ...mockDaemonStatus,
+      running: true,
+      healthy: true,
+      health: { status: "ok", version: "0.0.1" },
+    });
+    mockDaemonService.isDaemonRunning.mockReturnValue({ running: true, pid: 12345 });
+
+    const { lastFrame, stdin } = render(<App />);
+
+    await waitForStateUpdate(200);
+    expect(lastFrame()).toContain("Press Enter to manage the daemon");
+
+    // Enter opens Daemon Management, where Restart Daemon is the second option
+    stdin.write(KEYS.ENTER);
+    await waitForStateUpdate();
+    stdin.write(KEYS.DOWN);
+    await waitForStateUpdate();
+
+    // The daemon now answers with the installed version, as it would after a restart
+    mockDaemonService.getStatus.mockResolvedValue({
+      ...mockDaemonStatus,
+      running: true,
+      healthy: true,
+      health: { status: "ok", version: VERSION },
+    });
+
+    stdin.write(KEYS.ENTER);
+    await waitForStateUpdate(300);
+
+    // Any key returns to the Daemon Management menu, ESC goes back to the main screen
+    stdin.write(KEYS.SPACE);
+    await waitForStateUpdate();
+    stdin.write(KEYS.ESCAPE);
+    await waitForStateUpdate(300);
 
     expect(lastFrame()).not.toContain("Press Enter to manage the daemon");
   });

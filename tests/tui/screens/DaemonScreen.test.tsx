@@ -224,6 +224,7 @@ describe("DaemonScreen", () => {
       mockDaemonService.getStatus.mockResolvedValue({
         ...mockDaemonStatus,
         running: true,
+        healthy: true,
         health: { status: "ok", version: "0.0.1" },
       });
 
@@ -235,10 +236,25 @@ describe("DaemonScreen", () => {
       expect(lastFrame()).toContain("Restart the daemon to load the installed version");
     });
 
+    it("should not warn while the daemon is running but not responding", async () => {
+      mockDaemonService.getStatus.mockResolvedValue({
+        ...mockDaemonStatus,
+        running: true,
+        health: { status: "ok", version: "0.0.1" },
+      });
+
+      const { lastFrame } = render(<DaemonScreen onBack={mockOnBack} />);
+
+      await waitForStateUpdate();
+
+      expect(lastFrame()).not.toContain("Restart the daemon to load the installed version");
+    });
+
     it("should not warn when the daemon version matches the CLI", async () => {
       mockDaemonService.getStatus.mockResolvedValue({
         ...mockDaemonStatus,
         running: true,
+        healthy: true,
         health: { status: "ok", version: VERSION },
       });
 

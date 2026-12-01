@@ -9,10 +9,16 @@ export interface VersionCheck {
 
 export function evaluateDaemonVersion(
   cliVersion: string,
-  daemon: { running: boolean; version?: string }
+  daemon: { running: boolean; healthy?: boolean; version?: string }
 ): VersionCheck {
   if (!daemon.running) {
     return { status: true, info: "not running" };
+  }
+
+  // The daemon process is alive but its health endpoint has not answered yet; the
+  // version is unknown, not old, so hold the verdict instead of asking for a restart
+  if (daemon.healthy === false) {
+    return { status: true, info: "not responding yet" };
   }
 
   if (daemon.version === cliVersion) {

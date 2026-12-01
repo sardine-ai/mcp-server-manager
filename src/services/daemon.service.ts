@@ -848,5 +848,3 @@ export function getDaemonService(): DaemonService {
 export function resetDaemonService(): void {
   instance = null;
 }
-
-export default DaemonService;

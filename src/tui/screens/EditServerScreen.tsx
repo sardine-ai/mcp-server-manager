@@ -340,5 +340,3 @@ export function EditServerScreen({
     </ScreenLayout>
   );
 }
-
-export default EditServerScreen;

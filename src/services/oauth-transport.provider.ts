@@ -172,5 +172,3 @@ export function createTransportAuthProvider(
     },
   };
 }
-
-export default createTransportAuthProvider;

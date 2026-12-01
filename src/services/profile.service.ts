@@ -295,5 +295,3 @@ export function getProfileService(): ProfileService {
 export function resetProfileService(): void {
   instance = null;
 }
-
-export default ProfileService;

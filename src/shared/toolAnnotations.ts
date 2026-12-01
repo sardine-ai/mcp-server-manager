@@ -12,7 +12,7 @@ export function getToolKind(annotations?: ToolAnnotations): ToolKind {
   return "unclassified";
 }
 
-export function isIdempotent(annotations?: ToolAnnotations): boolean {
+function isIdempotent(annotations?: ToolAnnotations): boolean {
   return annotations?.idempotentHint === true;
 }
 

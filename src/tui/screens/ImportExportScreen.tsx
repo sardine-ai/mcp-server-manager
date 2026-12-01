@@ -700,5 +700,3 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
     </ScreenLayout>
   );
 }
-
-export default ImportExportScreen;

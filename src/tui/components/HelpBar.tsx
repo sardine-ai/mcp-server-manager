@@ -39,5 +39,3 @@ export function HelpBar({ groups = defaultGroups }: HelpBarProps): React.ReactEl
     </Box>
   );
 }
-
-export default HelpBar;

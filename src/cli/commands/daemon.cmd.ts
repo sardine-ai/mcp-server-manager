@@ -321,5 +321,3 @@ async function handleStartupStatus(): Promise<void> {
     `${colors.gray}Platform: ${platformInfo.platform} (${platformInfo.supported ? platformInfo.type : "not supported"})${colors.reset}`
   );
 }
-
-export default registerDaemonCommands;

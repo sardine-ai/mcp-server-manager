@@ -23,7 +23,7 @@ import { createLogger } from "../../shared/logger.js";
 import { fileURLToPath } from "url";
 
 /** The installed CLI script (bin/cli.js), from src/ or dist/services/clients */
-export const CLI_SCRIPT = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
+const CLI_SCRIPT = fileURLToPath(new URL("../../../bin/cli.js", import.meta.url));
 
 /**
  * Abstract base class for all client strategies

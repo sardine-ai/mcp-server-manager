@@ -53,7 +53,7 @@ export const REMOTE_OAUTH_STEPS: Step[] = [
   Step.AuthServer,
 ];
 
-export type ServerType = "stdio" | TransportType;
+type ServerType = "stdio" | TransportType;
 
 export interface ServerFormFields {
   name: string;
@@ -71,7 +71,7 @@ export interface ServerFormFields {
   authServerUrl: string;
 }
 
-export const DEFAULT_SERVER_FORM_FIELDS: ServerFormFields = {
+const DEFAULT_SERVER_FORM_FIELDS: ServerFormFields = {
   name: "",
   serverId: "",
   serverType: null,

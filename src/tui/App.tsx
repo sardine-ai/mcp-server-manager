@@ -1101,5 +1101,3 @@ export function App({ onExit }: AppProps): React.ReactElement {
     </Box>
   );
 }
-
-export default App;

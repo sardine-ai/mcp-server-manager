@@ -6,7 +6,7 @@
  */
 
 /** Feature category */
-export type FeatureCategory =
+type FeatureCategory =
   | "servers"
   | "tools"
   | "clients"
@@ -394,13 +394,6 @@ export const FEATURES: Feature[] = [
  */
 export function getMissingTuiFeatures(): Feature[] {
   return FEATURES.filter((f) => f.requiredInTui && !f.tuiImplementation);
-}
-
-/**
- * Get features by category
- */
-export function getFeaturesByCategory(category: FeatureCategory): Feature[] {
-  return FEATURES.filter((f) => f.category === category);
 }
 
 /**

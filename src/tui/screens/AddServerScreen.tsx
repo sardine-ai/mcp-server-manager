@@ -646,5 +646,3 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
     </ScreenLayout>
   );
 }
-
-export default AddServerScreen;

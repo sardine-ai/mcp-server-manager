@@ -45,7 +45,7 @@ function parseBridgeTarget(target: string): { profileId?: string; port: number }
 }
 
 // ponytail: no re-initialize if the daemon restarts mid-session; the client restarts the server.
-export async function runBridge(target?: string, projectDir?: string): Promise<void> {
+async function runBridge(target?: string, projectDir?: string): Promise<void> {
   // stdout carries JSON-RPC; keep stray logs off it
   console.log = console.error;
 

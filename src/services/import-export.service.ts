@@ -575,80 +575,11 @@ export class ImportExportService {
 
   /** Merge servers into config */
   mergeServers(servers: ImportedServer[], options: { overwrite?: boolean } = {}): MergeResults {
-    const configService = getConfigService();
-    const { overwrite = false } = options;
-    const results: MergeResults = { added: 0, skipped: 0, updated: 0, merged: 0 };
-
-    for (const server of servers) {
-      if (server.serverType === "remote") {
-        // Validate required fields for remote server
-        if (!server.url) {
-          console.warn(`Skipping remote server ${server.id}: missing URL`);
-          results.skipped++;
-          continue;
-        }
-
-        const existing = configService.findRemoteServer(server.id);
-
-        if (existing) {
-          if (overwrite) {
-            configService.updateRemoteServer(server.id, {
-              name: server.name || server.id,
-              url: server.url,
-              type: (server.type || "http") as TransportType,
-              headers: server.headers,
-              bearerToken: server.bearerToken,
-            });
-            results.updated++;
-          } else {
-            results.skipped++;
-          }
-        } else {
-          configService.addRemoteServer({
-            id: server.id,
-            name: server.name || server.id,
-            url: server.url,
-            type: (server.type || "http") as TransportType,
-            headers: server.headers,
-            bearerToken: server.bearerToken,
-          });
-          results.added++;
-        }
-      } else {
-        // Validate required fields for local server
-        if (!server.command) {
-          console.warn(`Skipping local server ${server.id}: missing command`);
-          results.skipped++;
-          continue;
-        }
-        const existing = configService.findLocalServer(server.id);
-
-        if (existing) {
-          if (overwrite) {
-            configService.updateLocalServer(server.id, {
-              name: server.name || server.id,
-              command: server.command,
-              args: server.args || [],
-              env: server.env,
-            });
-            results.updated++;
-          } else {
-            results.skipped++;
-          }
-        } else {
-          configService.addLocalServer({
-            id: server.id,
-            name: server.name || server.id,
-            command: server.command,
-            args: server.args || [],
-            env: server.env,
-          });
-          results.added++;
-        }
-      }
+    const decisions = new Map<string, ConflictResolution>();
+    if (options.overwrite) {
+      for (const { id } of servers) decisions.set(id, "overwrite");
     }
-
-    return results;
+    return this.mergeServersWithDecisions(servers, decisions);
   }
 
   /** Export to JSON format (Claude Desktop / Cursor compatible) */

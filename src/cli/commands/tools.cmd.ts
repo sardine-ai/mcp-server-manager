@@ -10,14 +10,7 @@ import type { ServerToolFilter } from "../../types/index.js";
 import { getConfigService } from "../../services/config.service.js";
 import { getTestingService } from "../../services/testing.service.js";
 import { getDaemonService } from "../../services/daemon.service.js";
-
-async function refreshDaemonIfRunning(): Promise<void> {
-  const daemonService = getDaemonService();
-  const status = daemonService.isDaemonRunning();
-  if (status.running) {
-    await daemonService.refreshTools();
-  }
-}
+import { setToolAvailability } from "../../services/tool-availability.service.js";
 
 /** Tool names for the --read-only/--destructive flags, or null when neither flag is set */
 function getGroupToolNames(
@@ -216,7 +209,7 @@ export function registerToolsCommands(program: Command): void {
       const testResult = await testingService.testServer(server, type);
 
       if (testResult.success) {
-        await refreshDaemonIfRunning();
+        await getDaemonService().refreshTools();
         console.log(`${c.checkmark} Discovered ${testResult.toolCount} tools for '${server.name}'`);
       } else {
         console.log(`${c.cross} Failed to discover tools: ${testResult.error}`);
@@ -254,8 +247,7 @@ export function registerToolsCommands(program: Command): void {
 
       const groupToolNames = getGroupToolNames(filter, options);
       if (groupToolNames) {
-        configService.setToolsEnabled(filterId, groupToolNames, true);
-        await refreshDaemonIfRunning();
+        await setToolAvailability(filterId, true, groupToolNames);
         console.log(
           `${c.checkmark} Enabled ${groupToolNames.length} selected tools for '${server.name}'`
         );
@@ -263,8 +255,7 @@ export function registerToolsCommands(program: Command): void {
       }
 
       if (options.all || !toolName) {
-        configService.enableAllTools(filterId);
-        await refreshDaemonIfRunning();
+        await setToolAvailability(filterId, true);
         console.log(
           `${c.checkmark} Enabled all ${filter.allTools.length} tools for '${server.name}'`
         );
@@ -283,8 +274,7 @@ export function registerToolsCommands(program: Command): void {
         return;
       }
 
-      configService.enableTool(filterId, toolName);
-      await refreshDaemonIfRunning();
+      await setToolAvailability(filterId, true, [toolName]);
 
       console.log(`${c.checkmark} Enabled tool '${toolName}' for '${server.name}'`);
     });
@@ -319,8 +309,7 @@ export function registerToolsCommands(program: Command): void {
 
       const groupToolNames = getGroupToolNames(filter, options);
       if (groupToolNames) {
-        configService.setToolsEnabled(filterId, groupToolNames, false);
-        await refreshDaemonIfRunning();
+        await setToolAvailability(filterId, false, groupToolNames);
         console.log(
           `${c.checkmark} Disabled ${groupToolNames.length} selected tools for '${server.name}'`
         );
@@ -328,8 +317,7 @@ export function registerToolsCommands(program: Command): void {
       }
 
       if (options.all) {
-        configService.disableAllTools(filterId);
-        await refreshDaemonIfRunning();
+        await setToolAvailability(filterId, false);
         console.log(`${c.checkmark} Disabled all tools for '${server.name}'`);
         return;
       }
@@ -353,8 +341,7 @@ export function registerToolsCommands(program: Command): void {
         return;
       }
 
-      configService.disableTool(filterId, toolName);
-      await refreshDaemonIfRunning();
+      await setToolAvailability(filterId, false, [toolName]);
 
       console.log(`${c.checkmark} Disabled tool '${toolName}' for '${server.name}'`);
     });

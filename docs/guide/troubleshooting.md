@@ -175,6 +175,14 @@ mcpsm startup enable
 # Open Task Scheduler and look for "MCP Server Manager"
 ```
 
+### Daemon still runs an old version after upgrading
+
+`npm install -g` replaces the CLI on disk, but the running daemon keeps the code it loaded when it started. When the TUI detects that the daemon version differs from the installed CLI, the main screen shows a warning banner. Press Enter, then choose Restart Daemon to pick up the new code, or run:
+
+```bash
+mcpsm daemon stop && mcpsm daemon start
+```
+
 ## Tool Discovery Issues
 
 ### Tools not showing up

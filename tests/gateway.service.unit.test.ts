@@ -359,12 +359,14 @@ describe("GatewayService unit coverage", () => {
     const health = await fetch(`http://127.0.0.1:${port}/health`);
     await expect(health.json()).resolves.toEqual({
       status: "ok",
+      version: expect.any(String),
       servers: 3,
       tools: 3,
       profiles: {
         default: { tools: 3, servers: 3 },
         dev: { tools: 2, servers: 2 },
       },
+      selection: ["local1", "remote:remote1", "remote:remote2"],
     });
 
     const options = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "OPTIONS" });

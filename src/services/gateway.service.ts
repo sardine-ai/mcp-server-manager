@@ -836,12 +836,18 @@ export async function startGateway(
               view.toolToServerMap.size > 0 ? new Set(view.toolToServerMap.values()).size : 0,
           };
         }
+        const explicitSelection =
+          gatewayState.activeSelection && gatewayState.activeSelection.size > 0
+            ? [...gatewayState.activeSelection]
+            : undefined;
         res.end(
           JSON.stringify({
             status: "ok",
+            version: VERSION,
             servers: gatewayState.connectedServers.size,
             tools: gatewayState.aggregatedTools.length,
             profiles: profileDetails,
+            selection: explicitSelection,
           })
         );
         return;

@@ -4,6 +4,10 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { stripVTControlCharacters as stripAnsi } from "util";
+import { Command } from "commander";
+import { registerToolsCommands } from "../src/cli/commands/tools.cmd.js";
+import { resetConfigService } from "../src/services/config.service.js";
+import { getDaemonService, resetDaemonService } from "../src/services/daemon.service.js";
 
 const CLI = "node bin/cli.js";
 vi.setConfig({ testTimeout: process.platform === "win32" ? 20000 : 10000 });
@@ -94,6 +98,43 @@ describe("CLI tools enable/disable share one filter state", () => {
 
     expect(readDisabledTools()).toEqual(["read", "delete"]);
   });
+
+  it.each(["stopped", "running", "exits during refresh"])(
+    "saves tool filters before refresh (%s)",
+    async (daemonState) => {
+      vi.stubEnv("MCP_MANAGER_CONFIG_DIR", testConfigDir);
+      const daemon = getDaemonService();
+      vi.spyOn(daemon, "isDaemonRunning").mockReturnValue(
+        daemonState === "stopped" ? { running: false } : { running: true, pid: 12345 }
+      );
+      let disabledAtSignal: string[] | undefined;
+      const signal = vi.spyOn(process, "kill").mockImplementation(() => {
+        disabledAtSignal = readDisabledTools();
+        if (daemonState === "exits during refresh") throw new Error("ESRCH");
+        return true;
+      });
+
+      try {
+        const program = new Command();
+        registerToolsCommands(program);
+        await program.parseAsync(["tools", "disable", "demo", "delete"], { from: "user" });
+
+        expect(readDisabledTools()).toEqual(["delete"]);
+        expect(daemon.isDaemonRunning).toHaveBeenCalledOnce();
+        if (daemonState === "stopped") {
+          expect(signal).not.toHaveBeenCalled();
+        } else {
+          expect(signal).toHaveBeenCalledExactlyOnceWith(12345, "SIGUSR1");
+          expect(disabledAtSignal).toEqual(["delete"]);
+        }
+      } finally {
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+        resetDaemonService();
+        resetConfigService();
+      }
+    }
+  );
 
   it("counts enabled tools in the summary from the same state", () => {
     run("tools disable demo --destructive");

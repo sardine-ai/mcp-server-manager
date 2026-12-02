@@ -563,5 +563,3 @@ export function AuthScreen({
     </ScreenLayout>
   );
 }
-
-export default AuthScreen;

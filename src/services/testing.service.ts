@@ -989,5 +989,3 @@ export function getTestingService(): TestingService {
 export function resetTestingService(): void {
   instance = null;
 }
-
-export default TestingService;

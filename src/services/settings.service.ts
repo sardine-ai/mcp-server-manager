@@ -200,5 +200,3 @@ export function getSettingsService(): SettingsService {
 export function resetSettingsService(): void {
   instance = null;
 }
-
-export default SettingsService;

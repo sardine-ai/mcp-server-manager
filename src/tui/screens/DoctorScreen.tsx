@@ -68,5 +68,3 @@ export function DoctorScreen({ onBack }: DoctorScreenProps): React.ReactElement 
     </ScreenLayout>
   );
 }
-
-export default DoctorScreen;

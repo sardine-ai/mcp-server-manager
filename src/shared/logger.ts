@@ -5,7 +5,7 @@
 import { colors, c } from "./colors.js";
 
 /** Log levels */
-export type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
+type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
 
 /** Logger configuration */
 interface LoggerConfig {
@@ -161,5 +161,3 @@ export function createLogger(prefix: string): typeof logger {
     },
   };
 }
-
-export default logger;

@@ -471,5 +471,3 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
     </ScreenLayout>
   );
 }
-
-export default DaemonScreen;

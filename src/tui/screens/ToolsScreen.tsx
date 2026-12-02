@@ -544,5 +544,3 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
     </ScreenLayout>
   );
 }
-
-export default ToolsScreen;

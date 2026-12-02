@@ -11,7 +11,7 @@ export interface Shortcut {
   label: string;
 }
 
-export interface ShortcutGroup {
+interface ShortcutGroup {
   shortcuts: Shortcut[];
 }
 
@@ -64,5 +64,3 @@ export function ShortcutsBar({ shortcuts = defaultShortcuts, groups }: Shortcuts
     </Box>
   );
 }
-
-export default ShortcutsBar;

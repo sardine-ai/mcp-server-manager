@@ -5,7 +5,7 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
 
-export interface ConfirmDialogProps {
+interface ConfirmDialogProps {
   /** Title of the confirmation dialog */
   title: string;
   /** Description/message explaining what will happen */
@@ -121,6 +121,3 @@ export function ConfirmDialog({
     </Box>
   );
 }
-
-export default ConfirmDialog;
-

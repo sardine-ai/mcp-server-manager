@@ -342,5 +342,3 @@ export function SettingsScreen({ onBack, initialKey }: SettingsScreenProps): Rea
     </ScreenLayout>
   );
 }
-
-export default SettingsScreen;

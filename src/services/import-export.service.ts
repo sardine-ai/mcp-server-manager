@@ -699,5 +699,3 @@ export function getImportExportService(): ImportExportService {
 export function resetImportExportService(): void {
   instance = null;
 }
-
-export default ImportExportService;

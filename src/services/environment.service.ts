@@ -157,5 +157,3 @@ export function getEnvironmentService(): EnvironmentService {
 export function resetEnvironmentService(): void {
   instance = null;
 }
-
-export default EnvironmentService;

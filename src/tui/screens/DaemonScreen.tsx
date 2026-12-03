@@ -16,6 +16,8 @@ import {
 } from "../../services/daemon.service.js";
 import { useDaemonStatus } from "../hooks/useDaemonStatus.js";
 import { useTheme } from "../theme/index.js";
+import { evaluateDaemonVersion } from "../../shared/version-report.js";
+import { VERSION } from "../../shared/version.js";
 
 type View = "menu" | "logs" | "action";
 
@@ -27,7 +29,12 @@ interface MenuOption {
 
 const MENU_OPTIONS: MenuOption[] = [
   { id: "start", label: "Start Daemon", description: "Start the gateway daemon" },
-  { id: "refresh", label: "Refresh Daemon", description: "Reload config and restart daemon" },
+  {
+    id: "restart",
+    label: "Restart Daemon",
+    description: "Stop and start to load the installed code",
+  },
+  { id: "refresh", label: "Refresh Daemon", description: "Reload servers and tools from config" },
   { id: "stop", label: "Stop Daemon", description: "Stop the running daemon" },
   { id: "logs", label: "View Logs", description: "View recent daemon logs" },
   { id: "clear-logs", label: "Clear Logs", description: "Truncate daemon log file" },
@@ -38,6 +45,8 @@ const MENU_OPTIONS: MenuOption[] = [
 interface DaemonScreenProps {
   onBack: () => void;
 }
+
+const pidLabel = (pid?: number): string => (pid ? ` (PID: ${pid})` : "");
 
 export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement {
   const { theme } = useTheme();
@@ -53,34 +62,101 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
 
   const { status, isFetching } = useDaemonStatus();
 
+  const waitForHealthy = async (): Promise<boolean> => {
+    for (let i = 0; i < STARTUP_HEALTH_CHECK_MAX_ATTEMPTS; i++) {
+      await new Promise((resolve) => setTimeout(resolve, STARTUP_HEALTH_CHECK_INTERVAL_MS));
+      const health = await daemonService.checkHealth();
+      if (health.status === "ok") {
+        return true;
+      }
+    }
+    return false;
+  };
+
   // Mutation for starting daemon - waits until healthy
   const startMutation = useMutation({
-    mutationFn: async (): Promise<{ success: boolean; pid?: number; healthy?: boolean; error?: string }> => {
+    mutationFn: async (): Promise<{
+      success: boolean;
+      pid?: number;
+      healthy?: boolean;
+      error?: string;
+    }> => {
       const startResult = await daemonService.startDaemon();
       if (!startResult.success) {
         return { success: false, error: startResult.error };
       }
 
       // Poll for health status until daemon is healthy
-      for (let i = 0; i < STARTUP_HEALTH_CHECK_MAX_ATTEMPTS; i++) {
-        await new Promise((resolve) => setTimeout(resolve, STARTUP_HEALTH_CHECK_INTERVAL_MS));
-        const health = await daemonService.checkHealth();
-        if (health.status === "ok") {
-          return { success: true, pid: startResult.pid, healthy: true };
-        }
+      const healthy = await waitForHealthy();
+      if (healthy) {
+        return { success: true, pid: startResult.pid, healthy: true };
       }
 
       // Started but never became healthy
-      return { success: true, pid: startResult.pid, healthy: false, error: "Health check timed out" };
+      return {
+        success: true,
+        pid: startResult.pid,
+        healthy: false,
+        error: "Health check timed out",
+      };
     },
     onSuccess: (result) => {
       setView("action");
       if (!result.success) {
         setActionResult({ success: false, message: `Failed: ${result.error}` });
       } else if (result.healthy) {
-        setActionResult({ success: true, message: `Daemon started and healthy (PID: ${result.pid})` });
+        setActionResult({
+          success: true,
+          message: `Daemon started and healthy${pidLabel(result.pid)}`,
+        });
       } else {
-        setActionResult({ success: false, message: `Daemon started (PID: ${result.pid}) but not healthy: ${result.error}` });
+        setActionResult({
+          success: false,
+          message: `Daemon started${pidLabel(result.pid)} but not healthy: ${result.error}`,
+        });
+      }
+      queryClient.invalidateQueries({ queryKey: ["daemon-status"] });
+    },
+  });
+
+  // Mutation for restarting daemon - waits until healthy
+  const restartMutation = useMutation({
+    mutationFn: async (): Promise<{
+      success: boolean;
+      pid?: number;
+      healthy?: boolean;
+      error?: string;
+    }> => {
+      const restartResult = await daemonService.restartDaemonSafely();
+      if (!restartResult.success) {
+        return { success: false, error: restartResult.error };
+      }
+
+      const healthy = await waitForHealthy();
+      if (healthy) {
+        return { success: true, pid: restartResult.pid, healthy: true };
+      }
+      return {
+        success: true,
+        pid: restartResult.pid,
+        healthy: false,
+        error: "Health check timed out",
+      };
+    },
+    onSuccess: (result) => {
+      setView("action");
+      if (!result.success) {
+        setActionResult({ success: false, message: `Failed: ${result.error}` });
+      } else if (result.healthy) {
+        setActionResult({
+          success: true,
+          message: `Daemon restarted and healthy${pidLabel(result.pid)}`,
+        });
+      } else {
+        setActionResult({
+          success: false,
+          message: `Daemon restarted${pidLabel(result.pid)} but not healthy: ${result.error}`,
+        });
       }
       queryClient.invalidateQueries({ queryKey: ["daemon-status"] });
     },
@@ -118,7 +194,11 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
     },
   });
 
-  const isLoading = startMutation.isPending || stopMutation.isPending || refreshMutation.isPending;
+  const isLoading =
+    startMutation.isPending ||
+    restartMutation.isPending ||
+    stopMutation.isPending ||
+    refreshMutation.isPending;
 
   // Handle menu option selection
   const handleMenuOption = useCallback(
@@ -134,6 +214,17 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
             });
           } else {
             startMutation.mutate();
+          }
+          break;
+        }
+
+        case "restart": {
+          const runningStatus = daemonService.isDaemonRunning();
+          if (!runningStatus.running) {
+            setView("action");
+            setActionResult({ success: false, message: "Daemon is not running" });
+          } else {
+            restartMutation.mutate();
           }
           break;
         }
@@ -207,7 +298,7 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
         }
       }
     },
-    [daemonService, startMutation, stopMutation, refreshMutation]
+    [daemonService, startMutation, restartMutation, stopMutation, refreshMutation]
   );
 
   // Handle keyboard input
@@ -256,13 +347,23 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
     showSystem: false,
   });
 
+  const daemonCheck = status
+    ? evaluateDaemonVersion(VERSION, {
+        running: status.running,
+        healthy: status.healthy,
+        version: status.health?.version,
+      })
+    : null;
+
   // Loading view
   if (isLoading) {
     const loadingMessage = startMutation.isPending
       ? "Starting daemon and waiting for health check..."
-      : stopMutation.isPending
-        ? "Stopping daemon..."
-        : "Refreshing daemon...";
+      : restartMutation.isPending
+        ? "Restarting daemon and waiting for health check..."
+        : stopMutation.isPending
+          ? "Stopping daemon..."
+          : "Refreshing daemon...";
 
     return (
       <ScreenLayout title="Daemon Management" menuSections={daemonMenuSections}>
@@ -316,6 +417,16 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
   // Menu view
   return (
     <ScreenLayout title="Daemon Management" menuSections={daemonMenuSections}>
+      {/* Version mismatch warning */}
+      {daemonCheck && !daemonCheck.status && (
+        <Box gap={1} marginBottom={1}>
+          <Text color={theme.colors.warning} bold>
+            ⚠
+          </Text>
+          <Text>{daemonCheck.info}. Restart the daemon to load the installed version.</Text>
+        </Box>
+      )}
+
       {/* Status summary - compact single line */}
       <Box gap={1} marginBottom={1} paddingY={1}>
         <Text>Status:</Text>
@@ -360,5 +471,3 @@ export function DaemonScreen({ onBack }: DaemonScreenProps): React.ReactElement 
     </ScreenLayout>
   );
 }
-
-export default DaemonScreen;

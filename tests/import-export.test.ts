@@ -279,7 +279,7 @@ describe("ImportExportService", () => {
       expect(result.added).toBe(0);
     });
 
-    it("should update existing servers with overwrite option", () => {
+    it("updates existing servers with overwrite when mergeServers is detached", () => {
       const servers = [
         {
           id: "existing-local",
@@ -290,7 +290,8 @@ describe("ImportExportService", () => {
         },
       ];
 
-      const result = importExportService.mergeServers(servers, { overwrite: true });
+      const { mergeServers } = importExportService;
+      const result = mergeServers(servers, { overwrite: true });
       expect(result.updated).toBe(1);
       expect(result.skipped).toBe(0);
 

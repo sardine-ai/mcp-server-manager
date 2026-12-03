@@ -18,7 +18,6 @@ describe("AuthScreen", () => {
     mockConfigService.getRemoteServers.mockReturnValue(
       sampleRemoteServers.map((s) => ({ ...s, oauth: { enabled: true } }))
     );
-    mockAuthService.getAllStoredTokenServerIds.mockReturnValue([]);
     mockAuthService.isRefreshable.mockReturnValue(false);
   });
 
@@ -26,7 +25,7 @@ describe("AuthScreen", () => {
     mockAuthService.startOAuthFlow.mockResolvedValue({ authUrl: "https://auth", state: "state" });
     mockAuthService.waitForAuth.mockResolvedValue({ success: true });
     mockAuthService.hasValidToken.mockReturnValue(false);
-    mockAuthService.getToken.mockReturnValue(null);
+    mockAuthService.getTokenForServer.mockReturnValue(null);
     mockTestingService.testRemoteServer?.mockReturnValue(
       Promise.resolve({ success: false, requiresAuth: true })
     );
@@ -41,12 +40,11 @@ describe("AuthScreen", () => {
 
   it("revokes a token when confirmed after pressing R", async () => {
     mockAuthService.hasValidToken.mockReturnValue(true);
-    mockAuthService.getToken.mockReturnValue({
+    mockAuthService.getTokenForServer.mockReturnValue({
       accessToken: "token",
       refreshToken: "refresh",
       tokenType: "Bearer",
     });
-    mockAuthService.getAllStoredTokenServerIds.mockReturnValue([sampleRemoteServers[0].id]);
 
     const { stdin, lastFrame } = render(<AuthScreen onBack={() => {}} />);
     await waitForStateUpdate();
@@ -66,7 +64,7 @@ describe("AuthScreen", () => {
     mockConfigService.getRemoteServers.mockReturnValue([
       { ...sampleRemoteServers[0], oauth: { enabled: true } },
     ]);
-    mockAuthService.getToken.mockReturnValue(null);
+    mockAuthService.getTokenForServer.mockReturnValue(null);
     mockAuthService.startOAuthFlow.mockResolvedValue({ authUrl: "https://auth", state: "state" });
     mockAuthService.waitForAuth.mockResolvedValue({ success: true });
     mockTestingService.testRemoteServer.mockResolvedValue({
@@ -87,6 +85,27 @@ describe("AuthScreen", () => {
     expect(onAuthComplete).toHaveBeenCalledWith(sampleRemoteServers[0].id, false);
   });
 
+  it("allows revoking a credential stored for another URL, which no longer authenticates", async () => {
+    mockConfigService.getRemoteServers.mockReturnValue([sampleRemoteServers[0]]);
+    mockAuthService.getTokenForServer.mockReturnValue(null);
+    mockAuthService.getStoredToken.mockReturnValue({
+      accessToken: "old",
+      refreshToken: "old-refresh",
+      tokenType: "Bearer",
+      resourceUrl: "https://previous.test/mcp",
+    });
+    const { stdin, lastFrame } = render(<AuthScreen onBack={() => {}} />);
+    await waitForStateUpdate();
+
+    stdin.write("r");
+    await waitForStateUpdate(200);
+    expect(lastFrame()).toContain("Revoke Token");
+
+    stdin.write("Y");
+    await waitForStateUpdate(300);
+    expect(mockAuthService.removeToken).toHaveBeenCalledWith(sampleRemoteServers[0].id);
+  });
+
   it("goes back on ESC", async () => {
     const onBack = vi.fn();
     const { stdin } = render(<AuthScreen onBack={onBack} />);
@@ -99,7 +118,7 @@ describe("AuthScreen", () => {
     mockConfigService.getRemoteServers.mockReturnValue([
       { ...sampleRemoteServers[0], oauth: { enabled: true } },
     ]);
-    mockAuthService.getToken.mockReturnValue({
+    mockAuthService.getTokenForServer.mockReturnValue({
       accessToken: "expired",
       refreshToken: "expired-refresh",
       tokenType: "Bearer",

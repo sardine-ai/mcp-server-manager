@@ -36,7 +36,7 @@ export const mockConfigService = {
   updateLocalServer: vi.fn(() => ({ success: true })),
   updateRemoteServer: vi.fn(() => ({ success: true })),
   findServer: vi.fn(),
-  toggleTool: vi.fn(),
+  isToolEnabled: vi.fn(() => true),
   setToolsEnabled: vi.fn(),
   enableAllTools: vi.fn(),
   disableAllTools: vi.fn(),
@@ -156,21 +156,37 @@ export const mockSettingsService = {
 };
 
 // Mock daemon service
+interface MockDaemonStatus {
+  running: boolean;
+  pid: number | null;
+  port: number;
+  startupEnabled: boolean;
+  logFile: string;
+  healthy: boolean;
+  health: { status: "ok" | "error"; version?: string };
+}
+
+export const mockDaemonStatus: MockDaemonStatus = {
+  running: false,
+  pid: null,
+  port: 8850,
+  startupEnabled: false,
+  logFile: "/tmp/daemon.log",
+  healthy: false,
+  health: { status: "ok" },
+};
+
 export const mockDaemonService = {
-  getStatus: vi.fn(() =>
-    Promise.resolve({
-      running: false,
-      pid: null,
-      port: 8850,
-      startupEnabled: false,
-      logFile: "/tmp/daemon.log",
-      healthy: false,
-    })
-  ),
-  isDaemonRunning: vi.fn(() => ({ running: false, pid: null })),
+  getStatus: vi.fn(() => Promise.resolve(mockDaemonStatus)),
+  isDaemonRunning: vi.fn((): { running: boolean; pid: number | null } => ({
+    running: false,
+    pid: null,
+  })),
   checkHealth: vi.fn(() => Promise.resolve({ status: "ok", servers: 0, tools: 0 })),
   refreshDaemon: vi.fn(() => Promise.resolve({ success: true })),
+  refreshTools: vi.fn(() => Promise.resolve({ success: true })),
   startDaemon: vi.fn(() => ({ success: true, pid: 12345 })),
+  restartDaemonSafely: vi.fn(() => Promise.resolve({ success: true, pid: 12345 })),
   stopDaemon: vi.fn(() => ({ success: true })),
   enableStartup: vi.fn(() => ({ success: true })),
   disableStartup: vi.fn(() => ({ success: true })),
@@ -183,13 +199,21 @@ export const mockAuthService = {
   isTokenExpired: vi.fn(() => false),
   isRefreshable: vi.fn(() => false),
   getTokenPreview: vi.fn(() => "tok_123"),
-  getToken: vi.fn(() => ({ accessToken: "token", refreshToken: "refresh", tokenType: "Bearer" })),
+  getStoredToken: vi.fn(() => ({
+    accessToken: "token",
+    refreshToken: "refresh",
+    tokenType: "Bearer",
+  })),
+  getTokenForServer: vi.fn(() => ({
+    accessToken: "token",
+    refreshToken: "refresh",
+    tokenType: "Bearer",
+  })),
   getValidToken: vi.fn(() => Promise.resolve("refreshed-token")),
   startOAuthFlow: vi.fn(() => Promise.resolve({ authUrl: "https://auth", state: "state1" })),
   waitForAuth: vi.fn(() => Promise.resolve({ success: true, expiresAt: Date.now() + 1000 })),
   stopCallbackServer: vi.fn(),
   removeToken: vi.fn(),
-  getAllStoredTokenServerIds: vi.fn(() => []),
   clearAllTokens: vi.fn(),
   refreshToken: vi.fn(() => Promise.resolve({ accessToken: "token2", tokenType: "Bearer" })),
   cancelPendingAuth: vi.fn(),
@@ -247,10 +271,13 @@ vi.mock("../../src/services/settings.service.js", () => ({
   resetSettingsService: vi.fn(),
 }));
 
-vi.mock("../../src/services/daemon.service.js", () => ({
+vi.mock("../../src/services/daemon.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/services/daemon.service.js")>()),
   getDaemonService: vi.fn(() => mockDaemonService),
   DaemonService: vi.fn(() => mockDaemonService),
   resetDaemonService: vi.fn(),
+  STARTUP_HEALTH_CHECK_MAX_ATTEMPTS: 2,
+  STARTUP_HEALTH_CHECK_INTERVAL_MS: 1,
 }));
 
 vi.mock("../../src/services/auth.service.js", () => ({

@@ -289,5 +289,3 @@ export function ClientsScreen({ onBack, currentProfileId, currentProfileName, on
     </ScreenLayout>
   );
 }
-
-export default ClientsScreen;

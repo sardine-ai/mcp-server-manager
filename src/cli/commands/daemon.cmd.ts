@@ -139,14 +139,23 @@ async function handleStart(
     console.log(`${colors.gray}Press Ctrl+C to stop${colors.reset}\n`);
 
     const { runGatewayForeground } = await import("../../services/gateway.service.js");
-    await runGatewayForeground(selectedServers.length > 0 ? selectedServers : undefined);
+    await runGatewayForeground(selectedServers.length > 0 ? selectedServers : undefined, {
+      // Claim the PID only once the process answers signals, so nothing can refresh a
+      // gateway that would die on the signal
+      onSignalsReady: () => {
+        daemonService.claimPidFile();
+        process.on("exit", () => daemonService.clearPidFile(process.pid));
+      },
+    });
     return;
   }
 
   // Daemon mode
   const result = await daemonService.startDaemon();
   if (result.success) {
-    console.log(`${colors.green}✓${colors.reset} Gateway started (PID: ${result.pid})`);
+    console.log(
+      `${colors.green}✓${colors.reset} Gateway started${result.pid ? ` (PID: ${result.pid})` : ""}`
+    );
     if (selectedServers.length > 0) {
       console.log(`${colors.gray}Servers: ${selectedServers.join(", ")}${colors.reset}`);
     } else {
@@ -312,5 +321,3 @@ async function handleStartupStatus(): Promise<void> {
     `${colors.gray}Platform: ${platformInfo.platform} (${platformInfo.supported ? platformInfo.type : "not supported"})${colors.reset}`
   );
 }
-
-export default registerDaemonCommands;

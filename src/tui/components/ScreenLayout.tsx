@@ -91,6 +91,3 @@ export function ScreenLayout({
     </Box>
   );
 }
-
-export default ScreenLayout;
-

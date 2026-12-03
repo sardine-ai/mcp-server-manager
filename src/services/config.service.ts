@@ -209,5 +209,3 @@ export function getConfigService(configDir?: string): ConfigService {
 export function resetConfigService(): void {
   instance = null;
 }
-
-export default ConfigService;

@@ -111,6 +111,3 @@ export function ScrollableList<T>({
     </Box>
   );
 }
-
-export default ScrollableList;
-

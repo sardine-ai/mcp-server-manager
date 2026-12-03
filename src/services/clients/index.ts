@@ -68,15 +68,6 @@ export function getRegisteredClientIds(): ClientId[] {
 }
 
 /**
- * Register a new client strategy (for extensibility)
- */
-export function registerClientStrategy(clientId: string, factory: () => IClientStrategy): void {
-  (strategyFactories as Record<string, () => IClientStrategy>)[clientId] = factory;
-  // Clear cache for this client if it exists
-  strategyCache.delete(clientId as ClientId);
-}
-
-/**
  * Clear strategy cache (useful for testing)
  */
 export function clearStrategyCache(): void {

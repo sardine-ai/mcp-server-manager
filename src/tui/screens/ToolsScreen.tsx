@@ -9,6 +9,7 @@ import { createMenuSections } from "../utils/menu.js";
 import { getConfigService } from "../../services/config.service.js";
 import { getDaemonService } from "../../services/daemon.service.js";
 import { getTestingService } from "../../services/testing.service.js";
+import { setToolAvailability } from "../../services/tool-availability.service.js";
 import type { ServerToolFilter } from "../../types/index.js";
 import { formatTokens } from "../../shared/formatters.js";
 import { getToolBadges, getToolNamesByKind } from "../../shared/toolAnnotations.js";
@@ -55,6 +56,10 @@ function buildRows(filter: ServerToolFilter | null): ToolRow[] {
 
 function getRowKey(row: ToolRow): string {
   return row.type === "group" ? `group:${row.kind}` : `tool:${row.name}`;
+}
+
+function logToolRefreshError(error: unknown): void {
+  console.error("Failed to refresh tool list after changes:", error);
 }
 
 export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): React.ReactElement {
@@ -138,13 +143,10 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
     }, 2000);
   }, []);
 
-  const refreshDaemonIfRunning = useCallback(() => {
-    if (daemonService.isDaemonRunning().running) {
-      daemonService.refreshTools().catch((error) => {
-        console.error("Failed to refresh tool list after changes:", error);
-      });
-    }
-  }, [daemonService]);
+  const changeToolAvailability = (enabled: boolean, toolNames?: string[]) => {
+    void setToolAvailability(state.serverId, enabled, toolNames).catch(logToolRefreshError);
+    reloadTools(true);
+  };
 
   const buildGlobalTotals = useCallback(() => {
     const toolFilters = configService.getToolFilters();
@@ -208,11 +210,11 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
       showMessage(error instanceof Error ? error.message : "Failed to discover tools", "error");
     } finally {
       setState((prev) => ({ ...prev, isTesting: false }));
-      refreshDaemonIfRunning();
+      void daemonService.refreshTools().catch(logToolRefreshError);
     }
   }, [
     configService,
-    refreshDaemonIfRunning,
+    daemonService,
     reloadTools,
     showMessage,
     state.serverId,
@@ -310,29 +312,23 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
       if (row.type === "group") {
         const disabled = new Set(state.filter?.disabledTools || []);
         const allEnabled = row.names.every((name) => !disabled.has(name));
-        configService.setToolsEnabled(serverId, row.names, !allEnabled);
+        changeToolAvailability(!allEnabled, row.names);
       } else {
-        configService.toggleTool(serverId, row.name);
+        changeToolAvailability(!configService.isToolEnabled(serverId, row.name), [row.name]);
       }
-      refreshDaemonIfRunning();
-      reloadTools(true);
       return;
     }
 
     // Enable all - A
     if (input.toLowerCase() === "a" && tools.length > 0 && serverId) {
-      configService.enableAllTools(serverId);
-      refreshDaemonIfRunning();
-      reloadTools(true);
+      changeToolAvailability(true);
       showMessage("All tools enabled", "success");
       return;
     }
 
     // Disable all - N
     if (input.toLowerCase() === "n" && tools.length > 0 && serverId) {
-      configService.disableAllTools(serverId);
-      refreshDaemonIfRunning();
-      reloadTools(true);
+      changeToolAvailability(false);
       showMessage("All tools disabled", "success");
       return;
     }
@@ -548,5 +544,3 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
     </ScreenLayout>
   );
 }
-
-export default ToolsScreen;

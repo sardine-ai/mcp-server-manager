@@ -42,5 +42,3 @@ export function VersionBanner({
     </Box>
   );
 }
-
-export default VersionBanner;

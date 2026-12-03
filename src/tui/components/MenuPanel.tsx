@@ -99,5 +99,3 @@ export function MenuPanel({ sections = defaultSections, highlightedView }: MenuP
     </Box>
   );
 }
-
-export default MenuPanel;

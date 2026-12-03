@@ -65,15 +65,12 @@ export function AuthScreen({
     const allRemoteServers = configService.getRemoteServers();
     const states: ServerAuthState[] = [];
 
-    // Also get all server IDs that have stored OAuth tokens
-    const storedTokenServerIds = authService.getAllStoredTokenServerIds();
-
     // Collect all refresh promises to await before rendering
     const refreshPromises: Promise<void>[] = [];
 
     for (const server of allRemoteServers) {
-      const isExpired = authService.isTokenExpired(server.id);
-      const isRefreshable = authService.isRefreshable(server.id);
+      const isExpired = authService.isTokenExpired(server);
+      const isRefreshable = authService.isRefreshable(server);
 
       // Attempt refresh for expired-but-refreshable tokens
       if (isExpired && isRefreshable) {
@@ -89,13 +86,15 @@ export function AuthScreen({
     }
 
     for (const server of allRemoteServers) {
-      const token = authService.getToken(server.id);
-      const isExpired = authService.isTokenExpired(server.id);
-      const hasStoredToken = storedTokenServerIds.includes(server.id);
+      const token = authService.getTokenForServer(server);
+      const isExpired = authService.isTokenExpired(server);
       const isOAuthEnabled = server.oauth?.enabled || false;
       const isBearerOnly = !isOAuthEnabled;
 
       const hasToken = !!token;
+      // A credential stored for another URL is unusable but still removable, so revocation
+      // is gated on the record, not on the token the gateway is allowed to send.
+      const hasStoredToken = !!authService.getStoredToken(server.id);
       const hasRefresh = !!token?.refreshToken || !!server.oauth?.clientSecret;
 
       // Check if server actually needs auth (test it) - only if no tokens at all
@@ -119,12 +118,11 @@ export function AuthScreen({
       const status: AuthStatus = {
         serverId: server.id,
         serverName: server.name,
-        hasToken: hasToken || hasStoredToken,
-        isOAuth: isOAuthEnabled || hasStoredToken,
+        hasToken,
+        isOAuth: isOAuthEnabled || hasToken,
         isExpired,
         expiresAt: token?.expiresAt,
-        tokenPreview:
-          hasToken || hasStoredToken ? authService.getTokenPreview(server.id) || undefined : undefined,
+        tokenPreview: hasToken ? authService.getTokenPreview(server) || undefined : undefined,
         requiresAuth: needsAuth,
       };
 
@@ -247,8 +245,8 @@ export function AuthScreen({
                     hasToken: true,
                     requiresAuth: false,
                     isExpired: false,
-                    expiresAt: authResult.expiresAt ?? authService.getToken(server.id)?.expiresAt,
-                    tokenPreview: authService.getTokenPreview(server.id) || undefined,
+                    expiresAt: authResult.expiresAt ?? authService.getTokenForServer(server)?.expiresAt,
+                    tokenPreview: authService.getTokenPreview(server) || undefined,
                   },
                 }
               : s
@@ -374,9 +372,9 @@ export function AuthScreen({
           startAuth(selected.server);
         }
       } else if (input === "r" || input === "R") {
-        // Revoke selected server's token (if it has one)
+        // Revoke selected server's token (if any is stored for it)
         const selected = allServers[selectedIndex];
-        if (selected && selected.status.hasToken) {
+        if (selected && getAuthService().getStoredToken(selected.server.id)) {
           setConfirmRevoke({ id: selected.server.id, name: selected.server.name });
         }
       } else if (input.toLowerCase() === "a") {
@@ -565,5 +563,3 @@ export function AuthScreen({
     </ScreenLayout>
   );
 }
-
-export default AuthScreen;

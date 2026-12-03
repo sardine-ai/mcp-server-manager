@@ -6,7 +6,7 @@
 export type ThemeName = "default";
 
 /** Ink color types */
-export type Color =
+type Color =
   | "black"
   | "red"
   | "green"

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
 import net from "net";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import os from "os";
+import path from "path";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { LocalServer, RemoteServer } from "../src/types/index.js";
 
 const sdkMocks = vi.hoisted(() => {
@@ -11,11 +14,12 @@ const sdkMocks = vi.hoisted(() => {
   const serverInstances: any[] = [];
   const serverTransports: any[] = [];
   const listToolsResults: any[] = [];
+  const connectHandlers: ((transport: unknown) => unknown)[] = [];
 
   const Client = vi.fn(function () {
     const toolsResult = listToolsResults.shift() ?? { tools: [] };
     const instance = {
-      connect: vi.fn(),
+      connect: vi.fn((transport: unknown) => connectHandlers.shift()?.(transport)),
       listTools: vi.fn().mockResolvedValue(toolsResult),
       request: vi.fn().mockResolvedValue(toolsResult),
       callTool: vi.fn(),
@@ -97,6 +101,7 @@ const sdkMocks = vi.hoisted(() => {
     serverInstances,
     serverTransports,
     listToolsResults,
+    connectHandlers,
   };
 });
 
@@ -116,6 +121,7 @@ const serviceMocks = vi.hoisted(() => ({
   },
   envService: {
     getShellCommand: vi.fn(),
+    expandHome: vi.fn((command: string, _home?: string) => command),
   },
   profileService: {
     reload: vi.fn(),
@@ -174,6 +180,7 @@ vi.mock("../src/services/oauth-transport.provider.js", () => ({
 
 import {
   getGatewayStatus,
+  refreshGateway,
   refreshGatewayTools,
   resetGatewayStateForTests,
   setGatewayStateForTests,
@@ -294,6 +301,7 @@ describe("GatewayService unit coverage", () => {
     sdkMocks.serverInstances.length = 0;
     sdkMocks.serverTransports.length = 0;
     sdkMocks.listToolsResults.length = 0;
+    sdkMocks.connectHandlers.length = 0;
     serviceMocks.configService.reload.mockImplementation(() => undefined);
     serviceMocks.authService.reload.mockImplementation(() => undefined);
     serviceMocks.authService.stopProactiveRefresh.mockImplementation(() => undefined);
@@ -321,7 +329,15 @@ describe("GatewayService unit coverage", () => {
     });
     expect(sdkMocks.StdioClientTransport).toHaveBeenCalledWith({
       command: "/bin/zsh",
-      args: ["-l", "-c", expect.stringContaining("node server.js")],
+      args: [
+        "-l",
+        "-c",
+        'export PATH="$1:$PATH"; shift; exec "$@"',
+        "mcpsm",
+        path.dirname(process.execPath),
+        "node",
+        "server.js",
+      ],
       env: expect.objectContaining({ API_KEY: "secret" }),
     });
     expect(sdkMocks.StreamableHTTPClientTransport).toHaveBeenCalledWith(
@@ -345,12 +361,14 @@ describe("GatewayService unit coverage", () => {
     const health = await fetch(`http://127.0.0.1:${port}/health`);
     await expect(health.json()).resolves.toEqual({
       status: "ok",
+      version: expect.any(String),
       servers: 3,
       tools: 3,
       profiles: {
         default: { tools: 3, servers: 3 },
         dev: { tools: 2, servers: 2 },
       },
+      selection: ["local1", "remote:remote1", "remote:remote2"],
     });
 
     const options = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "OPTIONS" });
@@ -423,6 +441,49 @@ describe("GatewayService unit coverage", () => {
     ]);
   });
 
+  it("runs a project session's remote tool calls without waiting for its local servers", async () => {
+    const port = await getFreePort();
+    const remote = remoteServer({ name: "remote" });
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "mcpsm-unit-project-"));
+    serviceMocks.configService.getPort.mockReturnValue(port);
+    serviceMocks.configService.getSelectionState.mockReturnValue({
+      local: [],
+      remote: [`remote:${remote.id}`],
+    });
+    serviceMocks.configService.getLocalServers.mockReturnValue([]);
+    serviceMocks.configService.getRemoteServers.mockReturnValue([remote]);
+    serviceMocks.configService.getToolFilters.mockReturnValue({});
+    serviceMocks.profileService.list.mockReturnValue([{ id: "default" }]);
+    serviceMocks.profileService.getProfile.mockReturnValue({
+      id: "default",
+      servers: [],
+      remoteServers: [remote.id],
+    });
+    sdkMocks.listToolsResults.push({ tools: [{ name: "search" }] });
+    const result = { content: [{ type: "text", text: "ok" }] };
+
+    try {
+      await expect(startGateway()).resolves.toEqual({ success: true });
+      sdkMocks.clientInstances[0].callTool.mockResolvedValue(result);
+      // The project's local servers never finish starting
+      const starting = { sessions: 0, servers: new Map(), ready: false };
+      setGatewayStateForTests({
+        projects: new Map([[project, { ...starting, whenReady: new Promise<void>(() => {}) }]]),
+      });
+      await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: "POST",
+        headers: { "x-mcpsm-project-dir": encodeURIComponent(project) },
+      });
+
+      const callTool = sdkMocks.serverInstances[0].handlers.get(CallToolRequestSchema);
+      await expect(
+        callTool({ params: { name: "remote__search", arguments: {} } })
+      ).resolves.toEqual(result);
+    } finally {
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+
   it("starts with zero tools when no servers are selected", async () => {
     const port = await getFreePort();
     serviceMocks.configService.getPort.mockReturnValue(port);
@@ -469,6 +530,31 @@ describe("GatewayService unit coverage", () => {
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
     }
+  });
+
+  it("keeps a remote named on the command line when the gateway refreshes", async () => {
+    const port = await getFreePort();
+    const remote = remoteServer();
+    serviceMocks.configService.getPort.mockReturnValue(port);
+    serviceMocks.configService.getSelectionState.mockReturnValue({ local: [], remote: [] });
+    serviceMocks.configService.getLocalServers.mockReturnValue([]);
+    serviceMocks.configService.getRemoteServers.mockReturnValue([remote]);
+    serviceMocks.configService.getToolFilters.mockReturnValue({});
+    serviceMocks.profileService.list.mockReturnValue([]);
+    serviceMocks.profileService.getProfile.mockReturnValue(undefined);
+    sdkMocks.listToolsResults.push(
+      { tools: [{ name: "search" }] },
+      { tools: [{ name: "search" }] }
+    );
+
+    // A remote named on the command line, not as `remote:<id>`, as the CLI and profiles allow
+    await expect(startGateway([remote.id])).resolves.toEqual({ success: true });
+    expect(getGatewayStatus().serverCount).toBe(1);
+
+    await expect(refreshGateway("test")).resolves.toEqual({ success: true });
+
+    expect(getGatewayStatus().serverCount).toBe(1);
+    expect(sdkMocks.httpTransports).toHaveLength(2);
   });
 
   it("refreshes connected server tools and notifies active sessions", async () => {

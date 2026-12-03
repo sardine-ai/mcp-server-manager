@@ -5,7 +5,15 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Box, Text, useInput, useApp } from "ink";
 import Spinner from "ink-spinner";
-import { Header, ShortcutsBar, ConfirmDialog, ScrollableList, ScreenLayout, VersionBanner, DaemonStatus } from "./components/index.js";
+import {
+  Header,
+  ShortcutsBar,
+  ConfirmDialog,
+  ScrollableList,
+  ScreenLayout,
+  VersionBanner,
+  DaemonStatus,
+} from "./components/index.js";
 import { getConfigService } from "../services/config.service.js";
 import { getTestingService } from "../services/testing.service.js";
 import { getProfileService } from "../services/profile.service.js";
@@ -14,6 +22,7 @@ import { getAuthService } from "../services/auth.service.js";
 import { getVersionService } from "../services/version.service.js";
 import { createLogger } from "../shared/logger.js";
 import { formatTokens } from "../shared/formatters.js";
+import { evaluateDaemonVersion } from "../shared/version-report.js";
 import type { LocalServer, RemoteServer, ServerToolFilter, Settings } from "../types/index.js";
 import { VERSION } from "../shared/version.js";
 import { getEnabledTokenTotal } from "./utils/tokenTotals.js";
@@ -32,6 +41,7 @@ import { DoctorScreen } from "./screens/DoctorScreen.js";
 import { AuthScreen } from "./screens/AuthScreen.js";
 import { EditServerScreen } from "./screens/EditServerScreen.js";
 import { useTerminalSize } from "./hooks/useTerminalSize.js";
+import { useDaemonStatus } from "./hooks/useDaemonStatus.js";
 import { useTheme } from "./theme/index.js";
 
 type Screen =
@@ -88,11 +98,7 @@ interface AppProps {
 function filterIndicatesAuth(filter?: ServerToolFilter): boolean {
   if (!filter?.error) return false;
   const message = filter.error.toLowerCase();
-  return (
-    message.includes("auth") ||
-    message.includes("unauthorized") ||
-    message.includes("401")
-  );
+  return message.includes("auth") || message.includes("unauthorized") || message.includes("401");
 }
 
 export function App({ onExit }: AppProps): React.ReactElement {
@@ -104,6 +110,8 @@ export function App({ onExit }: AppProps): React.ReactElement {
   const terminalSize = useTerminalSize();
   const isCompactLayout = terminalSize.columns < 90;
   const contentMargin = isCompactLayout ? 0 : 1;
+  // Shared with the header's DaemonStatus, so a restart refreshes the banner too
+  const { status: daemonStatus } = useDaemonStatus();
 
   const [state, setState] = useState<AppState>(() => {
     const localServers = configService.getLocalServers().map((server) => ({ ...server }));
@@ -144,16 +152,13 @@ export function App({ onExit }: AppProps): React.ReactElement {
     null
   );
 
-  const showMessage = useCallback(
-    (msg: string, type: "success" | "error" | "info" = "info") => {
-      setState((prev) => ({ ...prev, message: msg, messageType: type }));
-      const timeoutId = setTimeout(() => {
-        setState((prev) => ({ ...prev, message: null }));
-      }, 2000);
-      setMessageTimeoutId(timeoutId);
-    },
-    []
-  );
+  const showMessage = useCallback((msg: string, type: "success" | "error" | "info" = "info") => {
+    setState((prev) => ({ ...prev, message: msg, messageType: type }));
+    const timeoutId = setTimeout(() => {
+      setState((prev) => ({ ...prev, message: null }));
+    }, 2000);
+    setMessageTimeoutId(timeoutId);
+  }, []);
 
   // Cleanup message timeout on unmount
   useEffect(() => {
@@ -206,10 +211,10 @@ export function App({ onExit }: AppProps): React.ReactElement {
       for (const server of state.remoteServers) {
         const filter = toolFilters[`remote:${server.id}`];
         if (server.oauth?.enabled) {
-          if (!authService.hasValidToken(server.id) || filterIndicatesAuth(filter)) {
+          if (!authService.hasValidToken(server) || filterIndicatesAuth(filter)) {
             needsAuth.add(server.id);
           }
-          if (authService.isRefreshable(server.id)) {
+          if (authService.isRefreshable(server)) {
             authService.getValidToken(server).then((refreshed) => {
               if (refreshed && isMounted) {
                 setState((prev) => {
@@ -256,7 +261,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
       for (const server of state.remoteServers) {
         const filter = updatedFilters[`remote:${server.id}`];
         if (server.oauth?.enabled) {
-          if (authService.isRefreshable(server.id)) {
+          if (authService.isRefreshable(server)) {
             authService.getValidToken(server).then((refreshed) => {
               if (refreshed && isMounted) {
                 setState((prev) => {
@@ -266,7 +271,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
                 });
               }
             });
-          } else if (!authService.hasValidToken(server.id)) {
+          } else if (!authService.hasValidToken(server)) {
             finalNeedsAuth.add(server.id);
           }
         } else if (filterIndicatesAuth(filter)) {
@@ -275,7 +280,11 @@ export function App({ onExit }: AppProps): React.ReactElement {
       }
 
       if (!isMounted) return;
-      setState((prev) => ({ ...prev, toolCounts: finalToolCounts, serversNeedingAuth: finalNeedsAuth }));
+      setState((prev) => ({
+        ...prev,
+        toolCounts: finalToolCounts,
+        serversNeedingAuth: finalNeedsAuth,
+      }));
       refreshDaemonIfRunning("auto-testing servers");
     };
 
@@ -341,7 +350,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
     for (const server of state.remoteServers) {
       if (
         server.oauth?.enabled &&
-        (!authService.hasValidToken(server.id) ||
+        (!authService.hasValidToken(server) ||
           filterIndicatesAuth(toolFilters[`remote:${server.id}`]))
       ) {
         needsAuth.add(server.id);
@@ -373,7 +382,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
 
       const { server, type } = confirmDelete;
       const serverToDeleteId = type === "remote" ? `remote:${server.id}` : server.id;
-      
+
       // Build current unified list to find index
       const currentUnified: UnifiedServer[] = [];
       prev.localServers.forEach((s) => {
@@ -383,7 +392,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
         currentUnified.push({ server: s, type: "remote", id: `remote:${s.id}` });
       });
       const deleteIndex = currentUnified.findIndex((u) => u.id === serverToDeleteId);
-      
+
       const result =
         type === "local"
           ? configService.removeLocalServer(server.id)
@@ -393,7 +402,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
         showMessage(`Server '${server.name}' deleted`, "success");
         // Refresh daemon if running (auto-sync)
         refreshDaemonIfRunning("deleting server");
-        
+
         // Get fresh server lists after deletion - create new arrays to ensure React detects the change
         // Force reload by creating new arrays with new object references
         const freshLocal = configService.getLocalServers();
@@ -402,7 +411,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
         const newRemote = freshRemote.map((s) => ({ ...s }));
         const total = newLocal.length + newRemote.length;
         let newIndex = prev.currentIndex;
-        
+
         // If we deleted the current item or an item before it, adjust the index
         if (deleteIndex >= 0) {
           if (deleteIndex < prev.currentIndex) {
@@ -414,7 +423,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
             newIndex = Math.min(prev.currentIndex, total - 1);
           }
         }
-        
+
         // Ensure index is valid
         if (total === 0) {
           newIndex = 0;
@@ -558,7 +567,8 @@ export function App({ onExit }: AppProps): React.ReactElement {
         const profiles = profileService.list();
         if (profiles.length > 1) {
           setState((prev) => {
-            const prevIdx = prev.currentProfileIndex > 0 ? prev.currentProfileIndex - 1 : profiles.length - 1;
+            const prevIdx =
+              prev.currentProfileIndex > 0 ? prev.currentProfileIndex - 1 : profiles.length - 1;
             return { ...prev, currentProfileIndex: prevIdx };
           });
         }
@@ -570,7 +580,8 @@ export function App({ onExit }: AppProps): React.ReactElement {
         const profiles = profileService.list();
         if (profiles.length > 1) {
           setState((prev) => {
-            const nextIdx = prev.currentProfileIndex < profiles.length - 1 ? prev.currentProfileIndex + 1 : 0;
+            const nextIdx =
+              prev.currentProfileIndex < profiles.length - 1 ? prev.currentProfileIndex + 1 : 0;
             return { ...prev, currentProfileIndex: nextIdx };
           });
         }
@@ -612,9 +623,13 @@ export function App({ onExit }: AppProps): React.ReactElement {
         if (!profileData) return;
 
         const serverId = type === "remote" ? server.id : server.id;
-        const isIncludeAll = profileData.servers.length === 0 && profileData.remoteServers.length === 0;
-        const isMember = isIncludeAll ||
-          (type === "local" ? profileData.servers.includes(serverId) : profileData.remoteServers.includes(serverId));
+        const isIncludeAll =
+          profileData.servers.length === 0 && profileData.remoteServers.length === 0;
+        const isMember =
+          isIncludeAll ||
+          (type === "local"
+            ? profileData.servers.includes(serverId)
+            : profileData.remoteServers.includes(serverId));
 
         if (isMember) {
           if (isIncludeAll) {
@@ -748,7 +763,11 @@ export function App({ onExit }: AppProps): React.ReactElement {
 
   if (screen === "tools") {
     const { server, type } = getCurrentServer();
-    const initialServerId = server ? (type === "remote" ? `remote:${server.id}` : server.id) : undefined;
+    const initialServerId = server
+      ? type === "remote"
+        ? `remote:${server.id}`
+        : server.id
+      : undefined;
     return <ToolsScreen onBack={goBack} initialServerId={initialServerId} />;
   }
 
@@ -763,7 +782,8 @@ export function App({ onExit }: AppProps): React.ReactElement {
         onProfilePrev={() => {
           if (profiles.length > 1) {
             setState((prev) => {
-              const prevIdx = prev.currentProfileIndex > 0 ? prev.currentProfileIndex - 1 : profiles.length - 1;
+              const prevIdx =
+                prev.currentProfileIndex > 0 ? prev.currentProfileIndex - 1 : profiles.length - 1;
               return { ...prev, currentProfileIndex: prevIdx };
             });
           }
@@ -771,7 +791,8 @@ export function App({ onExit }: AppProps): React.ReactElement {
         onProfileNext={() => {
           if (profiles.length > 1) {
             setState((prev) => {
-              const nextIdx = prev.currentProfileIndex < profiles.length - 1 ? prev.currentProfileIndex + 1 : 0;
+              const nextIdx =
+                prev.currentProfileIndex < profiles.length - 1 ? prev.currentProfileIndex + 1 : 0;
               return { ...prev, currentProfileIndex: nextIdx };
             });
           }
@@ -840,7 +861,8 @@ export function App({ onExit }: AppProps): React.ReactElement {
         footer={
           isComplete && needsAuthCount > 0 ? (
             <Text color={theme.colors.warning}>
-              {needsAuthCount} server(s) need authentication. Press <Text bold>O</Text> to authenticate.
+              {needsAuthCount} server(s) need authentication. Press <Text bold>O</Text> to
+              authenticate.
             </Text>
           ) : undefined
         }
@@ -862,7 +884,15 @@ export function App({ onExit }: AppProps): React.ReactElement {
                 </>
               ) : (
                 <>
-                  <Text color={result.success ? theme.colors.success : result.requiresAuth ? theme.colors.warning : theme.colors.error}>
+                  <Text
+                    color={
+                      result.success
+                        ? theme.colors.success
+                        : result.requiresAuth
+                          ? theme.colors.warning
+                          : theme.colors.error
+                    }
+                  >
                     {result.success ? "✓" : result.requiresAuth ? "○" : "✗"}
                   </Text>
                   <Text>
@@ -870,7 +900,15 @@ export function App({ onExit }: AppProps): React.ReactElement {
                     {result.type !== "stdio" ? ` (${result.type})` : ""}
                   </Text>
                   <Text dimColor>-</Text>
-                  <Text color={result.success ? theme.colors.success : result.requiresAuth ? theme.colors.warning : theme.colors.error}>
+                  <Text
+                    color={
+                      result.success
+                        ? theme.colors.success
+                        : result.requiresAuth
+                          ? theme.colors.warning
+                          : theme.colors.error
+                    }
+                  >
                     {result.success
                       ? `${result.toolCount} tools`
                       : result.requiresAuth
@@ -887,12 +925,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
   }
 
   // Main screen
-  const {
-    localServers,
-    remoteServers,
-    message,
-    messageType,
-  } = state;
+  const { localServers, remoteServers, message, messageType } = state;
   const hasServers = localServers.length > 0 || remoteServers.length > 0;
   const profiles = profileService.list();
   const currentProfile = profiles[state.currentProfileIndex];
@@ -930,6 +963,14 @@ export function App({ onExit }: AppProps): React.ReactElement {
     return hasData ? total : null;
   })();
 
+  const daemonCheck = daemonStatus
+    ? evaluateDaemonVersion(VERSION, {
+        running: daemonStatus.running,
+        healthy: daemonStatus.healthy,
+        version: daemonStatus.health?.version,
+      })
+    : null;
+
   return (
     <Box flexDirection="column" paddingX={isCompactLayout ? 0 : 1}>
       <Box marginX={contentMargin}>
@@ -954,6 +995,24 @@ export function App({ onExit }: AppProps): React.ReactElement {
         </Box>
       )}
 
+      {/* Daemon version banner */}
+      {state.screen === "main" && daemonCheck && !daemonCheck.status && (
+        <Box marginX={contentMargin} marginTop={1}>
+          <Box
+            paddingX={2}
+            borderStyle="round"
+            borderColor={theme.colors.warning}
+            flexDirection="row"
+            gap={1}
+          >
+            <Text color={theme.colors.warning} bold>
+              ⚠
+            </Text>
+            <Text>{daemonCheck.info}. Press Enter to manage the daemon.</Text>
+          </Box>
+        </Box>
+      )}
+
       {/* Delete confirmation dialog - shown exclusively */}
       {state.confirmDelete ? (
         <Box marginX={contentMargin} marginTop={1}>
@@ -973,7 +1032,13 @@ export function App({ onExit }: AppProps): React.ReactElement {
           {message && (
             <Box marginX={contentMargin} marginTop={1}>
               <Text
-                color={messageType === "success" ? theme.colors.success : messageType === "error" ? theme.colors.error : theme.colors.warning}
+                color={
+                  messageType === "success"
+                    ? theme.colors.success
+                    : messageType === "error"
+                      ? theme.colors.error
+                      : theme.colors.warning
+                }
               >
                 {messageType === "success" ? "✓" : messageType === "error" ? "✗" : "ℹ"} {message}
               </Text>
@@ -983,10 +1048,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
           {/* Main content: Unified server list */}
           <Box marginTop={1} flexDirection="column" marginX={contentMargin}>
             {hasServers ? (
-              <Box
-                flexDirection="column"
-                paddingX={1}
-              >
+              <Box flexDirection="column" paddingX={1}>
                 {unifiedServers.length > 0 ? (
                   <ScrollableList
                     items={unifiedServers}
@@ -1001,49 +1063,86 @@ export function App({ onExit }: AppProps): React.ReactElement {
                       const disabledCount = filter?.disabledTools?.length ?? 0;
                       const enabledTools = totalTools - disabledCount;
                       const tokenTotal = getEnabledTokenTotal(filter);
-                      const tokenLabel = tokenTotal !== null ? `${formatTokens(tokenTotal)} tokens` : "— tokens";
-                      const needsAuth = type === "remote" && state.serversNeedingAuth.has(server.id);
-                      const serverType = type === "local" ? "stdio" : (server as RemoteServer).type || "http";
+                      const tokenLabel =
+                        tokenTotal !== null ? `${formatTokens(tokenTotal)} tokens` : "— tokens";
+                      const needsAuth =
+                        type === "remote" && state.serversNeedingAuth.has(server.id);
+                      const serverType =
+                        type === "local" ? "stdio" : (server as RemoteServer).type || "http";
 
-                      const nameColor = isCurrent ? theme.colors.highlightText : !isEnabled ? theme.colors.disabled : undefined;
+                      const nameColor = isCurrent
+                        ? theme.colors.highlightText
+                        : !isEnabled
+                          ? theme.colors.disabled
+                          : undefined;
                       const arrowColor = isCurrent
                         ? theme.colors.serverArrowSelected
                         : type === "local"
                           ? theme.colors.serverArrowLocal
                           : theme.colors.serverArrowRemote;
-                      const metaColor = isCurrent ? theme.colors.highlightText : !isEnabled ? theme.colors.disabled : theme.colors.accent;
+                      const metaColor = isCurrent
+                        ? theme.colors.highlightText
+                        : !isEnabled
+                          ? theme.colors.disabled
+                          : theme.colors.accent;
                       const dimColor = isCurrent ? theme.colors.highlightText : undefined;
 
                       return (
                         <Box key={id} gap={1} paddingX={1}>
-                          <Text color={arrowColor} bold={isCurrent}>{isCurrent ? "→" : " "}</Text>
-                          <Text color={isEnabled ? theme.colors.serverCheckEnabled : theme.colors.serverCheckDisabled}>
+                          <Text color={arrowColor} bold={isCurrent}>
+                            {isCurrent ? "→" : " "}
+                          </Text>
+                          <Text
+                            color={
+                              isEnabled
+                                ? theme.colors.serverCheckEnabled
+                                : theme.colors.serverCheckDisabled
+                            }
+                          >
                             {isEnabled ? "[✓]" : "[ ]"}
                           </Text>
                           <Text color={nameColor} bold={isCurrent}>
                             {server.name || server.id}
                           </Text>
                           {type !== "local" && (
-                            <Text color={isCurrent ? theme.colors.highlightText : theme.colors.disabled}>[{serverType}]</Text>
+                            <Text
+                              color={isCurrent ? theme.colors.highlightText : theme.colors.disabled}
+                            >
+                              [{serverType}]
+                            </Text>
                           )}
                           <>
-                            <Text color={needsAuth ? theme.colors.serverNeedsAuth : !isEnabled ? theme.colors.disabled : theme.colors.serverStatus}>
+                            <Text
+                              color={
+                                needsAuth
+                                  ? theme.colors.serverNeedsAuth
+                                  : !isEnabled
+                                    ? theme.colors.disabled
+                                    : theme.colors.serverStatus
+                              }
+                            >
                               {needsAuth ? "!" : "✓"}
                             </Text>
                             <Text color={metaColor}>
                               {enabledTools}/{totalTools} tools
                             </Text>
-                            <Text color={dimColor} dimColor={!isCurrent}>·</Text>
+                            <Text color={dimColor} dimColor={!isCurrent}>
+                              ·
+                            </Text>
                             <Text color={metaColor}>{tokenLabel}</Text>
                             {filter?.error && (
                               <>
-                                <Text color={dimColor} dimColor={!isCurrent}>·</Text>
+                                <Text color={dimColor} dimColor={!isCurrent}>
+                                  ·
+                                </Text>
                                 <Text color={theme.colors.serverStatusError}>{filter.error}</Text>
                               </>
                             )}
                             {needsAuth && (
                               <>
-                                <Text color={dimColor} dimColor={!isCurrent}>·</Text>
+                                <Text color={dimColor} dimColor={!isCurrent}>
+                                  ·
+                                </Text>
                                 <Text color={theme.colors.serverNeedsAuth}>needs auth</Text>
                               </>
                             )}
@@ -1057,12 +1156,14 @@ export function App({ onExit }: AppProps): React.ReactElement {
                 )}
               </Box>
             ) : (
-              <Box
-                flexDirection="column"
-                paddingX={1}
-                paddingY={1}
-              >
-                <Text dimColor>No servers configured. Press <Text color={theme.colors.primary} bold>A</Text> to add a new server.</Text>
+              <Box flexDirection="column" paddingX={1} paddingY={1}>
+                <Text dimColor>
+                  No servers configured. Press{" "}
+                  <Text color={theme.colors.primary} bold>
+                    A
+                  </Text>{" "}
+                  to add a new server.
+                </Text>
               </Box>
             )}
           </Box>
@@ -1071,28 +1172,36 @@ export function App({ onExit }: AppProps): React.ReactElement {
           <Box marginTop={1} flexGrow={1} marginX={contentMargin}>
             <ShortcutsBar
               groups={[
-                { shortcuts: [
-                  { key: "↑↓", label: "Navigate" },
-                  { key: "←→", label: "Profile" },
-                ] },
-                { shortcuts: [
-                  { key: "A", label: "Add" },
-                  { key: "E", label: "Edit" },
-                  { key: "D", label: "Del" },
-                  { key: "Space", label: "Toggle" },
-                  { key: "X", label: "Test" },
-                ] },
-                { shortcuts: [
-                  { key: "T", label: "Tools" },
-                  { key: "C", label: "Clients" },
-                  { key: "F", label: "Profiles" },
-                  { key: "G", label: "Settings" },
-                ] },
-                { shortcuts: [
-                  { key: "Enter", label: "Daemon" },
-                  { key: "H", label: "Doctor" },
-                  { key: "Q", label: "Quit" },
-                ] },
+                {
+                  shortcuts: [
+                    { key: "↑↓", label: "Navigate" },
+                    { key: "←→", label: "Profile" },
+                  ],
+                },
+                {
+                  shortcuts: [
+                    { key: "A", label: "Add" },
+                    { key: "E", label: "Edit" },
+                    { key: "D", label: "Del" },
+                    { key: "Space", label: "Toggle" },
+                    { key: "X", label: "Test" },
+                  ],
+                },
+                {
+                  shortcuts: [
+                    { key: "T", label: "Tools" },
+                    { key: "C", label: "Clients" },
+                    { key: "F", label: "Profiles" },
+                    { key: "G", label: "Settings" },
+                  ],
+                },
+                {
+                  shortcuts: [
+                    { key: "Enter", label: "Daemon" },
+                    { key: "H", label: "Doctor" },
+                    { key: "Q", label: "Quit" },
+                  ],
+                },
               ]}
             />
           </Box>
@@ -1101,5 +1210,3 @@ export function App({ onExit }: AppProps): React.ReactElement {
     </Box>
   );
 }
-
-export default App;

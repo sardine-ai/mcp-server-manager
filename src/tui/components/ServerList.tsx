@@ -67,5 +67,3 @@ export function ServerList({
     </Box>
   );
 }
-
-export default ServerList;

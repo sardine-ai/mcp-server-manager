@@ -289,5 +289,3 @@ export function resetClientService(): void {
   instance = null;
   clearStrategyCache();
 }
-
-export default ClientService;

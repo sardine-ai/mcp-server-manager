@@ -65,12 +65,14 @@ mcpsm daemon start --foreground
 
 ### What Happens
 
-1. Selected servers are spawned
-2. Gateway server starts on configured port (default: 8850)
-3. Gateway listens on `localhost:{port}/mcp`
-4. Process runs in background
-5. PID is saved for later management
+1. The process starts answering signals and records its PID, so `status` and `stop` work even while it is still starting
+2. Selected servers are spawned
+3. Gateway server starts on configured port (default: 8850)
+4. Gateway listens on `localhost:{port}/mcp`
+5. Process runs in background
 6. Connected clients can now access all running servers through the gateway
+
+With [auto-start](#daemon-startup) enabled, the daemon is started through the LaunchAgent (`launchctl`) or systemd user service instead of a separate process, so the two never race for the port.
 
 ---
 
@@ -87,6 +89,8 @@ This gracefully shuts down:
 - All running MCP server processes
 - The gateway HTTP server
 
+With auto-start enabled, the LaunchAgent or systemd service is stopped first so it doesn't respawn the daemon. It starts again at your next login.
+
 ---
 
 ## daemon refresh
@@ -98,6 +102,8 @@ mcpsm daemon refresh
 ```
 
 Use this after editing servers or tool filters to push changes to the running gateway.
+
+If the gateway is still starting when the refresh arrives, the refresh is applied once startup finishes instead of being lost.
 
 ---
 
@@ -271,13 +277,21 @@ When you connect clients using `mcpsm clients connect`, each client gets a gatew
 ```json
 {
   "mcpsm": {
-    "command": "npx",
-    "args": ["mcp-server-manager", "daemon", "start"],
-    "env": {
-      "MCP_GATEWAY_URL": "http://localhost:{port}/mcp"
-    }
+    "command": "/path/to/node",
+    "args": ["/path/to/mcp-server-manager/bin/cli.js", "bridge", "http://localhost:{port}/mcp"]
   }
 }
 ```
 
 Keep the daemon running so clients can reach all your servers through the gateway.
+
+## bridge
+
+Stdio bridge that clients start; you do not run it yourself. It forwards MCP messages to the gateway and passes the folder it was started in, so local servers run in the client's project. See [Project Folders](/guide/architecture#project-folders).
+
+```bash
+mcpsm bridge [target] [--cwd <dir>]
+```
+
+- `[target]` - Gateway path naming the profile to serve, such as `http://localhost:8850/mcp/<profile>`. Only the profile is used: the host and port always come from the port setting, so nothing written in a client config can send this traffic to another host, and changing the port does not need the clients rewritten.
+- `--cwd <dir>` - Project folder, for clients that do not start servers in it (Cursor passes `${workspaceFolder}`). Ignored if it is not an existing absolute folder.

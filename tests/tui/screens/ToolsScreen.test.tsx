@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render } from "../setup.js";
 import {
   mockConfigService,
+  mockDaemonService,
   mockTestingService,
   sampleLocalServers,
   waitForStateUpdate,
@@ -122,14 +123,16 @@ describe("ToolsScreen", () => {
       });
     });
 
-    it("should toggle tool with Space key", async () => {
+    it.each([true, false])("should toggle a tool with enabled state %s", async (enabled) => {
+      mockConfigService.isToolEnabled.mockReturnValueOnce(enabled);
       const { stdin } = render(<ToolsScreen onBack={mockOnBack} initialServerId="server1" />);
 
       // Toggle first tool
       stdin.write(KEYS.SPACE);
       await waitForStateUpdate();
 
-      expect(mockConfigService.toggleTool).toHaveBeenCalled();
+      expect(mockConfigService.setToolsEnabled).toHaveBeenCalledWith("server1", ["tool1"], !enabled);
+      expect(mockDaemonService.refreshTools).toHaveBeenCalledOnce();
     });
 
     it("should enable all tools with A key", async () => {
@@ -209,7 +212,6 @@ describe("ToolsScreen", () => {
         ["read_a", "read_b"],
         false
       );
-      expect(mockConfigService.toggleTool).not.toHaveBeenCalled();
     });
 
     it("should enable the whole group with Space when part of it is disabled", async () => {
@@ -246,7 +248,11 @@ describe("ToolsScreen", () => {
       stdin.write(KEYS.SPACE);
       await waitForStateUpdate();
 
-      expect(mockConfigService.toggleTool).toHaveBeenCalledWith("server1", "read_a");
+      expect(mockConfigService.setToolsEnabled).toHaveBeenCalledExactlyOnceWith(
+        "server1",
+        ["read_a"],
+        false
+      );
     });
   });
 
@@ -293,7 +299,11 @@ describe("ToolsScreen", () => {
       stdin.write(KEYS.SPACE);
       await waitForStateUpdate();
 
-      expect(mockConfigService.toggleTool).toHaveBeenCalledWith("server1", "write");
+      expect(mockConfigService.setToolsEnabled).toHaveBeenCalledExactlyOnceWith(
+        "server1",
+        ["write"],
+        false
+      );
     });
 
     it("should keep the selected tool when rediscovery removes group rows", async () => {
@@ -312,7 +322,11 @@ describe("ToolsScreen", () => {
       stdin.write(KEYS.SPACE);
       await waitForStateUpdate();
 
-      expect(mockConfigService.toggleTool).toHaveBeenCalledWith("server1", "write");
+      expect(mockConfigService.setToolsEnabled).toHaveBeenCalledExactlyOnceWith(
+        "server1",
+        ["write"],
+        false
+      );
     });
   });
 

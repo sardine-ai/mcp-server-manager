@@ -253,6 +253,42 @@ describe("AddServerScreen", () => {
       expect(lastFrame()).toContain("OK");
     });
 
+    it("preserves configured OAuth details when authentication is required", async () => {
+      mockTestingService.testRemoteServer.mockResolvedValueOnce({
+        success: false,
+        requiresAuth: true,
+      });
+      const { stdin } = render(<AddServerScreen onBack={mockOnBack} />);
+
+      await submitInput(stdin, "OAuth Credentials");
+      stdin.write(KEYS.DOWN);
+      await waitForStateUpdate();
+      await submitInput(stdin);
+      await submitInput(stdin, "https://remote.test/mcp");
+      await submitInput(stdin);
+      await submitInput(stdin, "y");
+      await submitInput(stdin, "client-id");
+      await submitInput(stdin, "client-secret");
+      await submitInput(stdin, "tools.read");
+      await submitInput(stdin, "https://auth.test");
+
+      const oauth = {
+        enabled: true,
+        clientId: "client-id",
+        clientSecret: "client-secret",
+        scopes: ["tools.read"],
+        authServerUrl: "https://auth.test",
+      };
+      expect(mockConfigService.updateRemoteServer).toHaveBeenCalledWith("oauth-credentials", { oauth });
+      expect(mockAuthService.startOAuthFlow).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "oauth-credentials", oauth }),
+        undefined
+      );
+      expect(mockTestingService.testRemoteServer).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: "oauth-credentials", oauth })
+      );
+    });
+
     it("should run OAuth when a remote server test requires authentication", async () => {
       mockTestingService.testRemoteServer
         .mockResolvedValueOnce({

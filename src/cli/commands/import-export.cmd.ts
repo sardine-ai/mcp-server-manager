@@ -233,5 +233,3 @@ async function handleExport(options: { format?: string; output?: string }): Prom
     outputJson(exported);
   }
 }
-
-export default registerImportExportCommands;

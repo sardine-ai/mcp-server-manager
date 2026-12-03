@@ -418,5 +418,3 @@ export function ProfilesScreen({ onBack }: ProfilesScreenProps): React.ReactElem
     </ScreenLayout>
   );
 }
-
-export default ProfilesScreen;

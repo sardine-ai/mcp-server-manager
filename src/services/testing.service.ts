@@ -20,6 +20,13 @@ import { getConfigService } from "./config.service.js";
 import { getAuthService } from "./auth.service.js";
 import { getEnvironmentService } from "./environment.service.js";
 import { createLogger } from "../shared/logger.js";
+import {
+  CredentialCommandError,
+  credentialFetch,
+  resolveBearerTokenCommand,
+  usesCredentialCommand,
+  validateCredentialCommands,
+} from "./credential-command.service.js";
 
 const log = createLogger("TestingService");
 
@@ -288,6 +295,16 @@ export class TestingService {
       ...(server.headers || {}),
     };
 
+    validateCredentialCommands(server);
+    if (server.bearerTokenCommand) {
+      const token = await resolveBearerTokenCommand(
+        server,
+        getConfigService().getPaths().configDir
+      );
+      headers["Authorization"] = `Bearer ${token}`;
+      return headers;
+    }
+
     // Static bearer token takes precedence
     if (server.bearerToken) {
       headers["Authorization"] = `Bearer ${server.bearerToken}`;
@@ -452,15 +469,16 @@ export class TestingService {
     }
 
     // For HTTP servers, use direct fetch (faster for simple cases)
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), this.testTimeout);
-
       const headers = await this.getAuthHeaders(server);
+      const request = usesCredentialCommand(server) ? credentialFetch(server) : fetch;
+      const controller = new AbortController();
+      timeout = setTimeout(() => controller.abort(), this.testTimeout);
       const messageUrl = server.url;
 
       // Initialize
-      const initResponse = await fetch(messageUrl, {
+      const initResponse = await request(messageUrl, {
         method: "POST",
         headers,
         body: JSON.stringify(this.createInitRequest()),
@@ -470,6 +488,11 @@ export class TestingService {
       // Handle 401 Unauthorized
       if (initResponse.status === 401) {
         clearTimeout(timeout);
+        if (server.bearerTokenCommand) {
+          const error = "HTTP 401 - Bearer token rejected";
+          this.updateToolFilter(filterId, [], error);
+          return { success: false, error, toolCount: 0 };
+        }
 
         // If skipAuth is true, just return that auth is required without trying OAuth flow
         if (skipAuth) {
@@ -504,7 +527,7 @@ export class TestingService {
       }
 
       // Get tools
-      const toolsResponse = await fetch(messageUrl, {
+      const toolsResponse = await request(messageUrl, {
         method: "POST",
         headers: toolsHeaders,
         body: JSON.stringify(this.createToolsListRequest()),
@@ -515,6 +538,11 @@ export class TestingService {
 
       // Handle 401 on tools request
       if (toolsResponse.status === 401) {
+        if (server.bearerTokenCommand) {
+          const error = "HTTP 401 - Bearer token rejected";
+          this.updateToolFilter(filterId, [], error);
+          return { success: false, error, toolCount: 0 };
+        }
         // If skipAuth is true, just return that auth is required without trying OAuth flow
         if (skipAuth) {
           const error = "HTTP 401 - Authentication required";
@@ -578,7 +606,8 @@ export class TestingService {
                   break;
                 } catch (error) {
                   // Keep reading if first chunk is not parseable JSON
-                  log.debug("Failed to parse SSE chunk, continuing:", error);
+                  if (!usesCredentialCommand(server))
+                    log.debug("Failed to parse SSE chunk, continuing:", error);
                 }
               }
             }
@@ -618,10 +647,14 @@ export class TestingService {
         err instanceof Error
           ? err.name === "AbortError"
             ? "Timeout"
-            : err.message
+            : usesCredentialCommand(server) && !(err instanceof CredentialCommandError)
+              ? "Credential-backed HTTP request failed"
+              : err.message
           : "Unknown error";
       this.updateToolFilter(filterId, [], error);
       return { success: false, error, toolCount: 0 };
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -631,26 +664,25 @@ export class TestingService {
     skipAuth: boolean = false
   ): Promise<ExtendedServerTestResult> {
     const filterId = `remote:${server.id}`;
+    let client: Client | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
 
     try {
       const url = new URL(server.url);
-      const headers: Record<string, string> = {};
-
-      // Get auth headers
-      const authHeaders = await this.getAuthHeaders(server);
-      Object.assign(headers, authHeaders);
+      const headers = await this.getAuthHeaders(server);
 
       // Create SSE transport
       const transport = new SSEClientTransport(url, {
         requestInit: { headers },
+        ...(usesCredentialCommand(server) ? { fetch: credentialFetch(server) } : {}),
       });
 
       // Create client with timeout
-      const client = new Client({ name: "mcp-tester", version: "1.0.0" }, { capabilities: {} });
+      client = new Client({ name: "mcp-tester", version: "1.0.0" }, { capabilities: {} });
 
       // Set up timeout
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error("Timeout")), this.testTimeout);
+        timeout = setTimeout(() => reject(new Error("Timeout")), this.testTimeout);
       });
 
       // Connect with timeout
@@ -661,13 +693,6 @@ export class TestingService {
 
       const tools = toolsResult.tools || [];
 
-      // Close connection
-      try {
-        await client.close();
-      } catch {
-        // Ignore close errors
-      }
-
       // Update tool filter
       this.updateToolFilter(filterId, tools);
 
@@ -677,6 +702,14 @@ export class TestingService {
       };
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Unknown error";
+      if (err instanceof CredentialCommandError || server.bearerTokenCommand !== undefined) {
+        const error =
+          err instanceof CredentialCommandError
+            ? err.message
+            : "Bearer token authentication or SSE connection failed";
+        this.updateToolFilter(filterId, [], error);
+        return { success: false, error, toolCount: 0 };
+      }
 
       // Check for 401 errors
       if (errorMessage.includes("401") || errorMessage.includes("Unauthorized")) {
@@ -692,9 +725,17 @@ export class TestingService {
         return { success: false, error, toolCount: 0, requiresAuth: true };
       }
 
-      const error = errorMessage === "Timeout" ? "Timeout" : errorMessage;
+      const error =
+        usesCredentialCommand(server) && errorMessage !== "Timeout"
+          ? "Credential-backed SSE request failed"
+          : errorMessage;
       this.updateToolFilter(filterId, [], error);
       return { success: false, error, toolCount: 0 };
+    } finally {
+      clearTimeout(timeout);
+      try {
+        await client?.close();
+      } catch {}
     }
   }
 

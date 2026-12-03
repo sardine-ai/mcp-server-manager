@@ -8,6 +8,8 @@ import {
 import { ConfigRepository } from "./config.repository.js";
 import { SelectionService } from "./selection.service.js";
 import { ToolFilterService } from "./tool-filter.service.js";
+import AuthService from "../auth.service.js";
+import { validateCredentialCommands } from "../credential-command.service.js";
 
 export class ServerManager {
   constructor(
@@ -118,6 +120,10 @@ export class ServerManager {
       return { success: false, error: `Server with ID '${server.id}' already exists` };
     }
 
+    const credentials = this.validateRemoteCredentials(server);
+    if (!credentials.success) return credentials;
+    if (server.oauth?.clientSecretCommand) this.clearOAuthCredentials(server.id);
+
     this.repository.updateConfig((config) => {
       config.remoteServers.push(server);
     });
@@ -141,13 +147,46 @@ export class ServerManager {
   }
 
   updateRemoteServer(id: string, updates: Partial<RemoteServer>): Result {
-    const index = this.repository.getConfig().remoteServers.findIndex((s) => s.id === id);
+    const servers = this.repository.getConfig().remoteServers;
+    const index = servers.findIndex((s) => s.id === id);
     if (index === -1) {
       return { success: false, error: `Remote server '${id}' not found` };
     }
 
+    const current = servers[index];
+    const next = { ...current, ...updates };
+    const destinationChanged = current.url !== next.url || current.type !== next.type;
+    const oauthBindingChanged =
+      destinationChanged ||
+      current.oauth?.authServerUrl !== next.oauth?.authServerUrl ||
+      current.oauth?.tokenEndpoint !== next.oauth?.tokenEndpoint ||
+      current.oauth?.clientId !== next.oauth?.clientId;
+
+    if (
+      (destinationChanged &&
+        next.bearerTokenCommand &&
+        next.bearerTokenCommand === current.bearerTokenCommand) ||
+      (oauthBindingChanged &&
+        next.oauth?.clientSecretCommand &&
+        next.oauth.clientSecretCommand === current.oauth?.clientSecretCommand)
+    ) {
+      return {
+        success: false,
+        error:
+          "Re-enter or remove the credential command when changing its destination or OAuth client ID",
+      };
+    }
+
+    const credentials = this.validateRemoteCredentials(next);
+    if (!credentials.success) return credentials;
+    const usedOAuthCommand = current.oauth?.clientSecretCommand !== undefined;
+    const usesOAuthCommand = next.oauth?.clientSecretCommand !== undefined;
+    if (usedOAuthCommand !== usesOAuthCommand || (usesOAuthCommand && oauthBindingChanged)) {
+      this.clearOAuthCredentials(id);
+    }
+
     this.repository.updateConfig((config) => {
-      config.remoteServers[index] = { ...config.remoteServers[index], ...updates };
+      config.remoteServers[index] = next;
     });
 
     return { success: true };
@@ -172,6 +211,9 @@ export class ServerManager {
       return { success: false, error: `Remote server '${id}' not found` };
     }
 
+    if (this.repository.getConfig().remoteServers[index].oauth?.clientSecretCommand) {
+      this.clearOAuthCredentials(id);
+    }
     this.repository.updateConfig((config) => {
       config.remoteServers.splice(index, 1);
     });
@@ -186,5 +228,23 @@ export class ServerManager {
     }
 
     return result.type === "local" ? this.deleteLocalServer(id) : this.deleteRemoteServer(id);
+  }
+
+  private validateRemoteCredentials(server: RemoteServer): Result {
+    try {
+      validateCredentialCommands(server);
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Invalid credential command",
+      };
+    }
+  }
+
+  private clearOAuthCredentials(id: string): void {
+    const auth = new AuthService(this.repository.getPaths().configDir);
+    auth.removeToken(id);
+    auth.cancelPendingAuth(id);
   }
 }

@@ -10,6 +10,9 @@ const REDACTED_VALUE = "***redacted***";
 function redactOAuth(oauth?: OAuthConfig): OAuthConfig | undefined {
   if (!oauth) return undefined;
   const sanitized: OAuthConfig = { ...oauth };
+  if (sanitized.clientSecretCommand !== undefined) {
+    sanitized.clientSecretCommand = [REDACTED_VALUE];
+  }
   if ("clientSecret" in sanitized && sanitized.clientSecret) {
     sanitized.clientSecret = REDACTED_VALUE;
   }
@@ -37,6 +40,9 @@ export function redactServerForOutput(
 
   if (remote.bearerToken) {
     remote.bearerToken = REDACTED_VALUE;
+  }
+  if (remote.bearerTokenCommand !== undefined) {
+    remote.bearerTokenCommand = [REDACTED_VALUE];
   }
 
   if (remote.headers) {

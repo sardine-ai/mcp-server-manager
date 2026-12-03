@@ -100,6 +100,7 @@ async function handleImport(
   }
 
   const servers = result.servers || [];
+  for (const warning of result.warnings ?? []) console.warn(warning);
   console.log(
     `${colors.green}✓${colors.reset} Found ${servers.length} server(s) (${result.format} format)`
   );
@@ -193,6 +194,7 @@ async function handleImport(
 
   // Merge with decisions
   const mergeResult = importExportService.mergeServersWithDecisions(servers, decisions);
+  for (const warning of mergeResult.warnings ?? []) console.warn(warning);
 
   console.log(`\n${colors.bright}Result:${colors.reset}`);
   if (mergeResult.added > 0) {

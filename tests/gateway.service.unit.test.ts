@@ -111,6 +111,7 @@ const serviceMocks = vi.hoisted(() => ({
     getLocalServers: vi.fn(),
     getRemoteServers: vi.fn(),
     getToolFilters: vi.fn(),
+    getPaths: vi.fn(),
   },
   authService: {
     reload: vi.fn(),
@@ -310,6 +311,49 @@ describe("GatewayService unit coverage", () => {
   afterEach(async () => {
     await stopGateway();
     resetGatewayStateForTests();
+  });
+
+  it("reloads a command-backed bearer token when the gateway reconnects", async () => {
+    const { remoteHttp, remoteSse } = await setupGatewayMocks();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcpsm-gateway-command-"));
+    try {
+      const tokenPath = path.join(dir, "token");
+      fs.writeFileSync(tokenPath, "first-gateway-token");
+      serviceMocks.configService.getPaths.mockReturnValue({ configDir: dir });
+      serviceMocks.configService.getLocalServers.mockReturnValue([]);
+      serviceMocks.configService.getSelectionState.mockReturnValue({
+        local: [],
+        remote: [`remote:${remoteHttp.id}`, `remote:${remoteSse.id}`],
+      });
+      serviceMocks.configService.getRemoteServers.mockReturnValue([
+        remoteHttp,
+        {
+          ...remoteSse,
+          bearerToken: undefined,
+          bearerTokenCommand: [
+            process.execPath,
+            "-e",
+            'process.stdout.write(require("node:fs").readFileSync(process.argv[1]))',
+            "--",
+            tokenPath,
+          ],
+        },
+      ]);
+      await expect(startGateway()).resolves.toEqual({ success: true });
+      expect(sdkMocks.sseTransports.at(-1)?.options.requestInit.headers.Authorization).toBe(
+        "Bearer first-gateway-token"
+      );
+      const request = sdkMocks.sseTransports.at(-1)?.options.fetch;
+      await expect(request("https://other.test/mcp")).rejects.toThrow("configured HTTPS origin");
+
+      fs.writeFileSync(tokenPath, "second-gateway-token");
+      await expect(refreshGateway()).resolves.toEqual({ success: true });
+      expect(sdkMocks.sseTransports.at(-1)?.options.requestInit.headers.Authorization).toBe(
+        "Bearer second-gateway-token"
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("starts on loopback, connects selected servers, serves health and MCP requests, then stops", async () => {

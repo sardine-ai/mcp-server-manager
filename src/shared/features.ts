@@ -71,6 +71,14 @@ export const FEATURES: Feature[] = [
     requiredInTui: true,
   },
   {
+    id: "server-credential-commands",
+    name: "Command-backed remote credentials",
+    category: "servers",
+    cliCommands: ["add", "edit"],
+    tuiImplementation: "CredentialInput.tsx",
+    requiredInTui: true,
+  },
+  {
     id: "server-test",
     name: "Test server(s)",
     category: "servers",

@@ -49,6 +49,12 @@ Available on all screens:
 
 ---
 
+## Add and Edit Server
+
+On the bearer token and OAuth client secret fields, use `↑` / `↓` to choose Value, Command, or None. Use `ENTER` to continue and `ESC` to go back.
+
+---
+
 ## Tool Filters Screen
 
 | Key       | Action               |

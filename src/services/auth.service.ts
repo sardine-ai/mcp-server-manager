@@ -25,8 +25,15 @@ import type {
   ServerAuthRequirements,
   StoredOAuthTokens,
   RemoteServer,
+  AppConfig,
 } from "../types/index.js";
 import { createLogger } from "../shared/logger.js";
+import {
+  CredentialCommandError,
+  httpsCredentialUrl,
+  runCredentialCommand,
+  validateCredentialCommands,
+} from "./credential-command.service.js";
 import { renderCallbackPage } from "./auth-callback.html.js";
 import {
   applyPrivateMode,
@@ -364,7 +371,10 @@ export class AuthService {
   }
 
   /** Fetch authorization server metadata (RFC 8414) */
-  async fetchAuthServerMetadata(authServerUrl: string): Promise<AuthServerMetadata | null> {
+  async fetchAuthServerMetadata(
+    authServerUrl: string,
+    pinnedTokenEndpoint?: URL
+  ): Promise<AuthServerMetadata | null> {
     try {
       const serverUri = new URL(authServerUrl);
 
@@ -382,11 +392,20 @@ export class AuthService {
           const response = await fetch(url, {
             method: "GET",
             headers: { Accept: "application/json" },
+            ...(pinnedTokenEndpoint ? { redirect: "error" } : {}),
           });
 
           if (response.ok) {
             const metadata = (await response.json()) as AuthServerMetadata;
             if (metadata.authorization_endpoint && metadata.token_endpoint) {
+              if (
+                pinnedTokenEndpoint &&
+                (httpsCredentialUrl(metadata.issuer)?.href !== serverUri.href ||
+                  httpsCredentialUrl(metadata.token_endpoint)?.href !== pinnedTokenEndpoint.href ||
+                  !httpsCredentialUrl(metadata.authorization_endpoint))
+              ) {
+                continue;
+              }
               log.debug("Found auth server metadata at:", url);
               return metadata;
             }
@@ -412,6 +431,21 @@ export class AuthService {
     resourceMetadata?: ProtectedResourceMetadata;
   } | null> {
     try {
+      if (server.oauth?.clientSecretCommand !== undefined) {
+        validateCredentialCommands(server);
+        const issuer = httpsCredentialUrl(server.oauth.authServerUrl);
+        const tokenEndpoint = httpsCredentialUrl(server.oauth.tokenEndpoint);
+        if (!issuer || !tokenEndpoint) return null;
+        const metadata = await this.fetchAuthServerMetadata(issuer.href, tokenEndpoint);
+        if (!metadata) {
+          log.warn(
+            `OAuth discovery did not match the configured issuer and token endpoint for ${server.id}`
+          );
+          return null;
+        }
+        return { metadata };
+      }
+
       // First, try to get protected resource metadata
       const resourceMetadata = await this.fetchProtectedResourceMetadata(
         server.url,
@@ -633,6 +667,34 @@ export class AuthService {
     }
 
     try {
+      const configured = this.getConfiguredRemoteServer(pendingAuth.serverId);
+      const commandLogin = pendingAuth.usesClientSecretCommand;
+      let clientSecret = pendingAuth.clientSecret;
+      if (commandLogin) {
+        if (
+          !configured?.oauth?.clientSecretCommand ||
+          configured.url !== pendingAuth.serverUrl ||
+          configured.type !== pendingAuth.serverTransport ||
+          configured.oauth.clientId !== pendingAuth.clientId ||
+          configured.oauth.authServerUrl !== pendingAuth.oauthIssuer ||
+          httpsCredentialUrl(configured.oauth.tokenEndpoint)?.href !== pendingAuth.tokenEndpoint
+        ) {
+          throw new CredentialCommandError(
+            "OAuth credential configuration changed. Start a new login."
+          );
+        }
+        validateCredentialCommands(configured);
+        clientSecret = await runCredentialCommand(
+          configured.oauth.clientSecretCommand,
+          this.configDir
+        );
+        this.checkCurrentCommandClient(configured);
+      } else if (configured?.oauth?.clientSecretCommand !== undefined) {
+        throw new CredentialCommandError(
+          "OAuth credential configuration changed. Start a new login."
+        );
+      }
+
       // Exchange authorization code for tokens
       const tokenParams = new URLSearchParams({
         grant_type: "authorization_code",
@@ -642,8 +704,8 @@ export class AuthService {
         code_verifier: pendingAuth.pkce.codeVerifier,
       });
 
-      if (pendingAuth.clientSecret) {
-        tokenParams.set("client_secret", pendingAuth.clientSecret);
+      if (clientSecret) {
+        tokenParams.set("client_secret", clientSecret);
       }
 
       const response = await fetch(pendingAuth.tokenEndpoint, {
@@ -653,11 +715,11 @@ export class AuthService {
           Accept: "application/json",
         },
         body: tokenParams.toString(),
+        ...(commandLogin ? { redirect: "error" } : {}),
       });
 
       if (!response.ok) {
-        const errorData = await response.text();
-        log.debug("Token exchange failed:", errorData);
+        if (!commandLogin) log.debug("Token exchange failed:", await response.text());
         return { success: false, error: `Token exchange failed: ${response.status}` };
       }
 
@@ -670,13 +732,25 @@ export class AuthService {
         refreshToken: tokenResponse.refresh_token,
         scopes: tokenResponse.scope?.split(" "),
         clientId: pendingAuth.clientId,
-        clientSecret: pendingAuth.clientSecret,
+        ...(commandLogin
+          ? { tokenEndpoint: pendingAuth.tokenEndpoint }
+          : { clientSecret: pendingAuth.clientSecret }),
         resourceUrl: pendingAuth.serverUrl,
         expiresAt: tokenResponse.expires_in
           ? Date.now() + tokenResponse.expires_in * 1000
           : undefined,
       };
 
+      if (commandLogin && configured) {
+        this.checkCurrentCommandClient(configured);
+      } else if (
+        this.getConfiguredRemoteServer(pendingAuth.serverId)?.oauth?.clientSecretCommand !==
+        undefined
+      ) {
+        throw new CredentialCommandError(
+          "OAuth credential configuration changed. Start a new login."
+        );
+      }
       this.saveTokensForServer(pendingAuth.serverId, storedTokens);
 
       // Clean up pending auth
@@ -694,11 +768,20 @@ export class AuthService {
         refreshToken: tokenResponse.refresh_token,
       };
     } catch (error) {
+      if (pendingAuth.usesClientSecretCommand || error instanceof CredentialCommandError) {
+        const message =
+          error instanceof CredentialCommandError ? error.message : "OAuth token exchange failed";
+        return { success: false, error: message };
+      }
       log.debug("Error processing callback:", error);
       return {
         success: false,
         error: error instanceof Error ? error.message : "Unknown error",
       };
+    } finally {
+      if (pendingAuth.usesClientSecretCommand && this.pendingAuths.delete(state)) {
+        this.savePendingAuths();
+      }
     }
   }
 
@@ -738,6 +821,8 @@ export class AuthService {
     params.set("resource", server.url);
 
     const url = `${metadata.authorization_endpoint}?${params.toString()}`;
+    const oauth = server.oauth;
+    const commandLogin = oauth?.clientSecretCommand !== undefined;
 
     // Store pending authorization
     const pendingAuth: PendingAuthorization = {
@@ -747,9 +832,15 @@ export class AuthService {
       state,
       redirectUri,
       authorizationEndpoint: metadata.authorization_endpoint,
-      tokenEndpoint: metadata.token_endpoint,
+      tokenEndpoint: commandLogin ? new URL(metadata.token_endpoint).href : metadata.token_endpoint,
       clientId,
-      clientSecret,
+      ...(commandLogin
+        ? {
+            usesClientSecretCommand: true,
+            oauthIssuer: oauth.authServerUrl,
+            serverTransport: server.type,
+          }
+        : { clientSecret }),
       scopes,
       createdAt: Date.now(),
     };
@@ -894,6 +985,8 @@ export class AuthService {
       return null;
     }
 
+    if (!this.matchesCommandToken(server, stored)) return null;
+
     // Tokens saved before the binding existed are accepted and bound on their next save
     if (stored.resourceUrl && !sameResourceUrl(stored.resourceUrl, server.url)) {
       log.warn(
@@ -903,6 +996,47 @@ export class AuthService {
     }
 
     return stored;
+  }
+
+  private matchesCommandToken(server: RemoteServer, stored: StoredOAuthTokens): boolean {
+    if (server.oauth?.clientSecretCommand === undefined) return stored.tokenEndpoint === undefined;
+    const endpoint = httpsCredentialUrl(server.oauth.tokenEndpoint);
+    return Boolean(
+      endpoint &&
+      stored.tokenEndpoint === endpoint.href &&
+      stored.resourceUrl === server.url &&
+      stored.clientId === server.oauth.clientId
+    );
+  }
+
+  private getConfiguredRemoteServer(id: string): RemoteServer | undefined {
+    try {
+      const config = JSON.parse(
+        fs.readFileSync(path.join(this.configDir, "config.json"), "utf8")
+      ) as Partial<AppConfig>;
+      return config.remoteServers?.find((server) => server.id === id);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private checkCurrentCommandClient(server: RemoteServer): void {
+    const current = this.getConfiguredRemoteServer(server.id);
+    if (
+      !current?.oauth?.enabled ||
+      current.url !== server.url ||
+      current.type !== server.type ||
+      current.oauth.authServerUrl !== server.oauth?.authServerUrl ||
+      current.oauth.tokenEndpoint !== server.oauth?.tokenEndpoint ||
+      current.oauth.clientId !== server.oauth?.clientId ||
+      JSON.stringify(current.oauth.clientSecretCommand) !==
+        JSON.stringify(server.oauth?.clientSecretCommand)
+    ) {
+      throw new CredentialCommandError(
+        "OAuth credential configuration changed. Start a new login."
+      );
+    }
+    validateCredentialCommands(current);
   }
 
   /** Save/overwrite stored tokens for a server */
@@ -952,12 +1086,33 @@ export class AuthService {
       return null;
     }
 
+    const commandRefresh = server.oauth?.clientSecretCommand !== undefined;
+    if (
+      !this.matchesCommandToken(server, stored) ||
+      !this.matchesCommandToken(server, tokenBeforeRefresh)
+    ) {
+      return null;
+    }
+
     try {
+      if (commandRefresh) this.checkCurrentCommandClient(server);
       // Discover auth server to get token endpoint
       const discovery = await this.discoverAuthServer(server);
       if (!discovery) {
         return null;
       }
+
+      const tokenEndpoint = commandRefresh
+        ? httpsCredentialUrl(server.oauth?.tokenEndpoint)?.href
+        : discovery.metadata.token_endpoint;
+      if (
+        !tokenEndpoint ||
+        (commandRefresh &&
+          httpsCredentialUrl(discovery.metadata.token_endpoint)?.href !== tokenEndpoint)
+      ) {
+        return null;
+      }
+      if (commandRefresh) this.checkCurrentCommandClient(server);
 
       const params = new URLSearchParams({
         grant_type: "refresh_token",
@@ -966,7 +1121,17 @@ export class AuthService {
 
       // Add client credentials if available (server config takes precedence)
       const clientId = server.oauth?.clientId || stored.clientId;
-      const clientSecret = server.oauth?.clientSecret || stored.clientSecret;
+      const command = server.oauth?.clientSecretCommand;
+      const clientSecret = command
+        ? await runCredentialCommand(command, this.configDir)
+        : server.oauth?.clientSecret || stored.clientSecret;
+      if (commandRefresh) this.checkCurrentCommandClient(server);
+      if (
+        commandRefresh &&
+        JSON.stringify(this.getStoredToken(server.id)) !== JSON.stringify(tokenBeforeRefresh)
+      ) {
+        return this.getTokenForServer(server);
+      }
 
       if (clientId) {
         params.set("client_id", clientId);
@@ -975,17 +1140,18 @@ export class AuthService {
         }
       }
 
-      const response = await fetch(discovery.metadata.token_endpoint, {
+      const response = await fetch(tokenEndpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
           Accept: "application/json",
         },
         body: params.toString(),
+        ...(commandRefresh ? { redirect: "error" } : {}),
       });
 
       if (!response.ok) {
-        const failure: unknown = await response.json().catch(() => null);
+        const failure: unknown = commandRefresh ? null : await response.json().catch(() => null);
         const oauthError =
           failure &&
           typeof failure === "object" &&
@@ -1008,13 +1174,14 @@ export class AuthService {
         refreshToken: tokenResponse.refresh_token || stored.refreshToken,
         scopes: tokenResponse.scope?.split(" ") || stored.scopes,
         clientId,
-        clientSecret,
+        ...(commandRefresh ? { tokenEndpoint: stored.tokenEndpoint } : { clientSecret }),
         resourceUrl: stored.resourceUrl ?? server.url,
         expiresAt: tokenResponse.expires_in
           ? Date.now() + tokenResponse.expires_in * 1000
           : undefined,
       };
 
+      if (commandRefresh) this.checkCurrentCommandClient(server);
       if (!this.saveTokens(server.id, newTokens, tokenBeforeRefresh)) {
         // The record changed underneath us, so re-check it against this server's URL
         return this.getTokenForServer(server);
@@ -1022,6 +1189,12 @@ export class AuthService {
 
       return newTokens;
     } catch (error) {
+      if (commandRefresh) {
+        log.warn(
+          error instanceof CredentialCommandError ? error.message : "OAuth token refresh failed"
+        );
+        return null;
+      }
       log.debug("Error refreshing token:", error);
       return null;
     }

@@ -77,7 +77,7 @@ function responseJson(body: unknown, init: { status?: number } = {}): Response {
 function requestText(url: string): Promise<{ status: number | undefined; body: string }> {
   return new Promise((resolve, reject) => {
     http
-      .get(url, (res) => {
+      .get(url, { agent: false }, (res) => {
         let body = "";
         res.setEncoding("utf8");
         res.on("data", (chunk: string) => {
@@ -107,6 +107,119 @@ describe("AuthService unit coverage", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     fs.rmSync(configDir, { recursive: true, force: true });
+  });
+
+  function commandClient(): RemoteServer {
+    const marker = path.join(configDir, "helper-runs");
+    return remoteServer({
+      oauth: {
+        enabled: true,
+        clientId: "command-client",
+        authServerUrl: AUTH_METADATA.issuer,
+        tokenEndpoint: AUTH_METADATA.token_endpoint,
+        clientSecretCommand: [
+          process.execPath,
+          "-e",
+          'const fs = require("node:fs"); fs.appendFileSync(process.argv[1], "1"); console.log("helper-only-secret-" + fs.readFileSync(process.argv[1], "utf8").length)',
+          "--",
+          marker,
+        ],
+      },
+    });
+  }
+
+  function writeRemoteConfig(server: RemoteServer): void {
+    fs.writeFileSync(
+      path.join(configDir, "config.json"),
+      JSON.stringify({ remoteServers: [server] })
+    );
+  }
+
+  it("uses a fresh client secret at exchange and refresh without saving it", async () => {
+    const server = commandClient();
+    writeRemoteConfig(server);
+    const requests: URLSearchParams[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      expect(init?.redirect).toBe("error");
+      if (init?.method !== "POST") return responseJson(AUTH_METADATA);
+      requests.push(new URLSearchParams(String(init.body)));
+      return responseJson({
+        access_token: "issued-access-token",
+        refresh_token: "issued-refresh-token",
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const flow = await service.startOAuthFlow(server, {
+      requiresAuth: true,
+      resourceMetadataUrl: "https://resource.test/metadata",
+    });
+    if (!flow) throw new Error("Expected OAuth flow");
+    const pending = fs.readFileSync(path.join(configDir, "pending-auth.json"), "utf8");
+    expect(pending).not.toContain("helper-only-secret");
+    expect(fs.existsSync(path.join(configDir, "helper-runs"))).toBe(false);
+
+    const callback = new URL(new URL(flow.authUrl).searchParams.get("redirect_uri") ?? "");
+    callback.searchParams.set("state", flow.state);
+    callback.searchParams.set("code", "fixture-code");
+    expect((await requestText(callback.href)).status).toBe(200);
+
+    const stored = service.getTokenForServer(server);
+    if (!stored) throw new Error("Expected stored OAuth tokens");
+    expect(stored).toMatchObject({
+      accessToken: "issued-access-token",
+      refreshToken: "issued-refresh-token",
+      clientId: "command-client",
+      resourceUrl: server.url,
+      tokenEndpoint: AUTH_METADATA.token_endpoint,
+    });
+    await expect(service.refreshTokenWithMutex(server, stored)).resolves.toMatchObject({
+      tokenEndpoint: AUTH_METADATA.token_endpoint,
+    });
+    expect(requests.map((body) => [body.get("grant_type"), body.get("client_secret")])).toEqual([
+      ["authorization_code", "helper-only-secret-1"],
+      ["refresh_token", "helper-only-secret-2"],
+    ]);
+    expect(
+      fetchMock.mock.calls.every(([url]) => new URL(String(url)).origin === AUTH_METADATA.issuer)
+    ).toBe(true);
+    expect(fs.readFileSync(path.join(configDir, "oauth-tokens.json"), "utf8")).not.toContain(
+      "helper-only-secret"
+    );
+    expect(service.getTokenForServer({ ...server, oauth: { enabled: true } })).toBeNull();
+  });
+
+  it("rejects changed discovery or a stale login before running the helper", async () => {
+    const server = commandClient();
+    writeRemoteConfig(server);
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () =>
+      responseJson({
+        ...AUTH_METADATA,
+        token_endpoint: "https://another-issuer.test/token",
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(service.startOAuthFlow(server)).resolves.toBeNull();
+    fetchMock.mockImplementation(async () => responseJson(AUTH_METADATA));
+    const flow = await service.startOAuthFlow(server);
+    if (!flow) throw new Error("Expected OAuth flow");
+    writeRemoteConfig({ ...server, url: "https://remote.test/new-mcp" });
+    fetchMock.mockClear();
+
+    const callback = new URL(new URL(flow.authUrl).searchParams.get("redirect_uri") ?? "");
+    callback.searchParams.set("state", flow.state);
+    callback.searchParams.set("code", "fixture-code");
+    const completion = service.waitForAuth(flow.state, 3000);
+    expect((await requestText(callback.href)).body).toContain(
+      "OAuth credential configuration changed"
+    );
+    await expect(completion).resolves.toMatchObject({
+      success: false,
+      error: "Authorization was cancelled or failed",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(configDir, "helper-runs"))).toBe(false);
   });
 
   it("generates PKCE data and state values", () => {

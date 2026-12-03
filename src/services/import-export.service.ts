@@ -6,6 +6,10 @@ import fs from "fs";
 import path from "path";
 import { getConfigService } from "./config.service.js";
 import { getClientService } from "./client.service.js";
+import {
+  hasConflictingCredentialHeader,
+  usesCredentialCommand,
+} from "./credential-command.service.js";
 import { applyPrivateMode, PRIVATE_FILE_MODE } from "../shared/secure-storage.js";
 import type { LocalServer, RemoteServer, Result, TransportType, ClientId } from "../types/index.js";
 import type {
@@ -21,6 +25,7 @@ import type {
 export interface ParsedImport {
   format: string;
   servers: ImportedServer[];
+  warnings?: string[];
 }
 
 /** Export format */
@@ -76,6 +81,41 @@ function normalizeHeaders(headers: unknown): Record<string, string> | undefined 
   );
 
   return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
+function importEntry(value: unknown, warnings: string[]): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entry = value as Record<string, unknown>;
+  const oauth = entry.oauth;
+  if (
+    "bearerTokenCommand" in entry ||
+    (oauth && typeof oauth === "object" && "clientSecretCommand" in oauth)
+  ) {
+    warnings.push("Ignored a credential command in the import. Configure it locally.");
+  }
+  if (
+    entry.command !== undefined &&
+    (entry.url !== undefined ||
+      entry.serverUrl !== undefined ||
+      entry.type === "http" ||
+      entry.type === "sse")
+  ) {
+    warnings.push("Skipped an ambiguous entry with both a remote transport and a STDIO command.");
+    return undefined;
+  }
+  return entry;
+}
+
+function importedOAuthSettings(entry: Record<string, unknown>): { hasOAuthSettings?: true } {
+  const oauth = entry.oauth;
+  return oauth &&
+    typeof oauth === "object" &&
+    ("enabled" in oauth ||
+      "clientSecret" in oauth ||
+      "clientId" in oauth ||
+      "authServerUrl" in oauth)
+    ? { hasOAuthSettings: true }
+    : {};
 }
 
 /** Intelligently merge two servers, combining non-conflicting fields */
@@ -138,23 +178,47 @@ function applyImportDecisions(
       const existing = configService.findRemoteServer(server.id);
 
       if (existing) {
+        if (
+          decision !== "skip" &&
+          usesCredentialCommand(existing) &&
+          (existing.url !== server.url ||
+            existing.type !== (server.type || "http") ||
+            server.bearerToken !== undefined ||
+            hasConflictingCredentialHeader(server.headers) ||
+            server.hasOAuthSettings)
+        ) {
+          (results.warnings ??= []).push(
+            `Skipped ${server.id}: edit its credential command and destination locally.`
+          );
+          results.skipped++;
+          continue;
+        }
+
+        let update: Result;
         if (decision === "overwrite") {
-          configService.updateRemoteServer(server.id, {
+          update = configService.updateRemoteServer(server.id, {
             name: server.name || server.id,
             url: server.url,
             type: (server.type || "http") as TransportType,
             headers: server.headers,
             bearerToken: server.bearerToken,
           });
-          results.updated++;
         } else if (decision === "merge") {
           const mergedServer = mergeServerFields(existing, server) as RemoteServer;
-          configService.updateRemoteServer(server.id, mergedServer);
-          if (results.merged !== undefined) {
-            results.merged++;
-          }
+          update = configService.updateRemoteServer(server.id, mergedServer);
         } else {
           results.skipped++;
+          continue;
+        }
+        if (!update.success) {
+          (results.warnings ??= []).push(
+            `Skipped ${server.id}: ${update.error || "update failed"}`
+          );
+          results.skipped++;
+        } else if (decision === "overwrite") {
+          results.updated++;
+        } else {
+          results.merged = (results.merged ?? 0) + 1;
         }
       } else {
         configService.addRemoteServer({
@@ -218,26 +282,23 @@ export class ImportExportService {
       return null;
     }
 
+    const warnings: string[] = [];
+    const parsed = (format: string, servers: ImportedServer[]): ParsedImport =>
+      warnings.length ? { format, servers, warnings } : { format, servers };
     const serversValue = (data as McpsmFormat).servers;
     const remoteServersValue = (data as McpsmFormat).remoteServers;
     const hasMcpsmShape = Array.isArray(serversValue) || Array.isArray(remoteServersValue);
 
     // MCPSM format: { servers: [], remoteServers: [] }
     if (hasMcpsmShape) {
-      return {
-        format: "mcpsm",
-        servers: this.parseMcpsmFormat(data as McpsmFormat),
-      };
+      return parsed("mcpsm", this.parseMcpsmFormat(data as McpsmFormat, warnings));
     }
 
     // VS Code format: { servers: { id: { type, command, args } } }
     if ("servers" in data && serversValue && !Array.isArray(serversValue)) {
       const serversRecord = (serversValue ?? {}) as ClaudeFormat["mcpServers"];
       if (serversRecord && typeof serversRecord === "object") {
-        return {
-          format: "vscode",
-          servers: this.parseClaudeFormat({ mcpServers: serversRecord } as ClaudeFormat),
-        };
+        return parsed("vscode", this.parseClaudeFormat({ mcpServers: serversRecord }, warnings));
       }
     }
 
@@ -249,36 +310,29 @@ export class ImportExportService {
       typeof contextServers === "object" &&
       !Array.isArray(contextServers)
     ) {
-      return {
-        format: "zed",
-        servers: this.parseZedFormat(data as ZedFormat),
-      };
+      return parsed("zed", this.parseZedFormat(data as ZedFormat, warnings));
     }
 
     // Claude Desktop format: { mcpServers: { id: { command, args } } }
-    if ("mcpServers" in data && typeof (data as ClaudeFormat).mcpServers === "object") {
-      return {
-        format: "claude",
-        servers: this.parseClaudeFormat(data as ClaudeFormat),
-      };
+    if ("mcpServers" in data && data.mcpServers && typeof data.mcpServers === "object") {
+      return parsed("claude", this.parseClaudeFormat(data as ClaudeFormat, warnings));
     }
 
     // Simple array format: [{ id, command, args }]
     if (Array.isArray(data)) {
-      return {
-        format: "array",
-        servers: this.parseArrayFormat(data),
-      };
+      return parsed("array", this.parseArrayFormat(data, warnings));
     }
 
     return null;
   }
 
   /** Parse Claude Desktop format */
-  private parseClaudeFormat(data: ClaudeFormat): ImportedServer[] {
+  private parseClaudeFormat(data: ClaudeFormat, warnings: string[]): ImportedServer[] {
     const servers: ImportedServer[] = [];
 
     for (const [id, server] of Object.entries(data.mcpServers)) {
+      const entry = importEntry(server, warnings);
+      if (!entry) continue;
       if (server.command) {
         servers.push({
           id,
@@ -297,6 +351,7 @@ export class ImportExportService {
           type: (server.type as TransportType) || "http",
           headers: normalizeHeaders(server.headers),
           bearerToken: server.bearerToken,
+          ...importedOAuthSettings(entry),
         });
       }
     }
@@ -305,11 +360,12 @@ export class ImportExportService {
   }
 
   /** Parse MCPSM format */
-  private parseMcpsmFormat(data: McpsmFormat): ImportedServer[] {
+  private parseMcpsmFormat(data: McpsmFormat, warnings: string[]): ImportedServer[] {
     const servers: ImportedServer[] = [];
 
-    if (data.servers) {
+    if (Array.isArray(data.servers)) {
       for (const server of data.servers) {
+        if (!importEntry(server, warnings)) continue;
         servers.push({
           id: server.id,
           name: server.name,
@@ -321,8 +377,10 @@ export class ImportExportService {
       }
     }
 
-    if (data.remoteServers) {
+    if (Array.isArray(data.remoteServers)) {
       for (const server of data.remoteServers) {
+        const entry = importEntry(server, warnings);
+        if (!entry) continue;
         servers.push({
           id: server.id,
           name: server.name,
@@ -331,6 +389,7 @@ export class ImportExportService {
           type: server.type,
           headers: normalizeHeaders(server.headers),
           bearerToken: server.bearerToken,
+          ...importedOAuthSettings(entry),
         });
       }
     }
@@ -339,10 +398,12 @@ export class ImportExportService {
   }
 
   /** Parse Zed format */
-  private parseZedFormat(data: ZedFormat): ImportedServer[] {
+  private parseZedFormat(data: ZedFormat, warnings: string[]): ImportedServer[] {
     const servers: ImportedServer[] = [];
 
     for (const [id, server] of Object.entries(data.context_servers || {})) {
+      const entry = importEntry(server, warnings);
+      if (!entry) continue;
       if (!server.url) continue;
 
       const type: TransportType = server.url.includes("/sse") ? "sse" : "http";
@@ -353,6 +414,7 @@ export class ImportExportService {
         url: server.url,
         type,
         headers: normalizeHeaders(server.headers),
+        ...importedOAuthSettings(entry),
       });
     }
 
@@ -360,12 +422,14 @@ export class ImportExportService {
   }
 
   /** Parse array format */
-  private parseArrayFormat(data: unknown[]): ImportedServer[] {
-    return data.map((item) => {
-      const server = item as Record<string, unknown>;
+  private parseArrayFormat(data: unknown[], warnings: string[]): ImportedServer[] {
+    const servers: ImportedServer[] = [];
+    for (const item of data) {
+      const server = importEntry(item, warnings);
+      if (!server) continue;
       const isRemote = "url" in server;
 
-      return {
+      servers.push({
         id: String(server.id || ""),
         name: String(server.name || server.id || ""),
         serverType: isRemote ? "remote" : "local",
@@ -376,12 +440,14 @@ export class ImportExportService {
         type: (server.type as TransportType) || "http",
         headers: normalizeHeaders(server.headers),
         bearerToken: server.bearerToken ? String(server.bearerToken) : undefined,
-      } as ImportedServer;
-    });
+        ...importedOAuthSettings(server),
+      });
+    }
+    return servers;
   }
 
   /** Import from file */
-  importFromFile(filePath: string): Result & { format?: string; servers?: ImportedServer[] } {
+  importFromFile(filePath: string): Result & Partial<ParsedImport> {
     if (!fs.existsSync(filePath)) {
       return { success: false, error: "File not found" };
     }
@@ -402,7 +468,7 @@ export class ImportExportService {
   }
 
   /** Import from a client */
-  importFromClient(clientId: string): Result & { format?: string; servers?: ImportedServer[] } {
+  importFromClient(clientId: string): Result & Partial<ParsedImport> {
     const clientService = getClientService();
     const clientConfig = clientService.readClientConfig(clientId as ClientId);
 
@@ -475,6 +541,15 @@ export class ImportExportService {
       }
     } else {
       const existingRemote = existing as RemoteServer;
+
+      if (usesCredentialCommand(existingRemote) && incoming.hasOAuthSettings) {
+        differences.push({
+          field: "authentication",
+          existing: "Local credential command",
+          incoming: "OAuth settings",
+          isDifferent: true,
+        });
+      }
 
       // Compare URL
       if (existingRemote.url !== incoming.url) {

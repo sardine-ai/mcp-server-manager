@@ -63,6 +63,24 @@ describe("ImportExportService", () => {
     expect(conflicts.noConflicts).toHaveLength(0);
   });
 
+  it("reports and drops command-backed credentials when importing from a client", () => {
+    mockClientService.readClientConfig.mockReturnValue({
+      mcpServers: {
+        remote: {
+          url: "https://remote.test/mcp",
+          bearerTokenCommand: [process.execPath, "helper.js"],
+        },
+      },
+    });
+    const result = new ImportExportService().importFromClient("cursor");
+    expect(result).toMatchObject({
+      success: true,
+      warnings: ["Ignored a credential command in the import. Configure it locally."],
+      servers: [{ id: "remote", serverType: "remote" }],
+    });
+    expect(result.servers?.[0]).not.toHaveProperty("bearerTokenCommand");
+  });
+
   it("merges local servers with decisions and combines environment variables", () => {
     const service = new ImportExportService();
     mockConfigService.findLocalServer.mockReturnValue({

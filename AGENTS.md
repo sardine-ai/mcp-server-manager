@@ -203,6 +203,8 @@ mcpsm tokens [-d] [--json]         Token usage
 mcpsm port [number]                Get/set port
 ```
 
+Remote `add` and `edit` accept `--token-command` and `--client-secret-command`. For credential command changes, verify HTTP/SSE, OAuth exchange and refresh, and import/export trust boundaries. See [the CLI rules and examples](docs/cli/servers.md#command-backed-credentials).
+
 ### Client Commands Details
 
 - `mcpsm clients list` - Show all detected clients and their connection status (connected/disconnected/not-installed)

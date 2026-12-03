@@ -16,6 +16,8 @@ export interface OAuthConfig {
   clientId?: string;
   /** Client secret (for confidential clients) */
   clientSecret?: string;
+  clientSecretCommand?: string[];
+  tokenEndpoint?: string;
   /** Custom scopes to request */
   scopes?: string[];
   /** Authorization server URL (if different from resource server) */
@@ -40,6 +42,7 @@ export interface StoredOAuthTokens {
   scopes?: string[];
   /** URL of the server the token was issued for; guards against reuse after the URL changes */
   resourceUrl?: string;
+  tokenEndpoint?: string;
 }
 
 /** Base server interface with common properties */
@@ -70,6 +73,7 @@ export interface RemoteServer extends BaseServer {
   headers?: Record<string, string>;
   /** Bearer token for authentication (static token) */
   bearerToken?: string;
+  bearerTokenCommand?: string[];
   /** OAuth configuration (dynamic tokens) */
   oauth?: OAuthConfig;
 }

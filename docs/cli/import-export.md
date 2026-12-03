@@ -31,6 +31,10 @@ If incoming servers conflict with existing ones, you can:
 - Provide a global strategy flag: `--overwrite`, `--skip`, or `--merge`
 - Or choose per-server interactively (default). You will be prompted to `[s] skip`, `[o] overwrite`, or `[m] merge` each conflict.
 
+Credential commands are local settings. Both export formats omit them, and imports ignore them with a warning. Merge and overwrite preserve a local helper when the URL and transport match and the import supplies no competing authentication. Edit the server locally for changes to its destination or authentication.
+
+Import STDIO servers only from trusted sources. Their command runs on your machine when the server starts.
+
 Examples:
 
 ```bash

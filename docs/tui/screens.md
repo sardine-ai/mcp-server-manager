@@ -266,9 +266,11 @@ Add New Server:
 1. Enter server name
 2. Select server type
 3. Enter command (STDIO) or URL (HTTP/SSE)
-4. Enter arguments or token (optional)
+4. Enter STDIO arguments or choose a bearer token source for HTTP/SSE
 5. (Remote) Configure OAuth client if needed
 6. Confirm
+
+In Add and Edit, use the arrow keys to choose **Value**, **Command**, or **None** on the bearer token and OAuth client secret fields. Command takes a JSON argv array beginning with an absolute executable path. Enter an HTTPS issuer and its exact token endpoint for an OAuth client secret command. [Credential command examples](../cli/servers.md#command-backed-credentials)
 
 ---
 

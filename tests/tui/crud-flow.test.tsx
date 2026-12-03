@@ -240,6 +240,47 @@ describe("TUI CRUD with sardine config", () => {
     expect(onSaved).toHaveBeenCalled();
   });
 
+  it("switches a bearer token to a command and removes the helper through Edit", async () => {
+    const server = remoteServers.find((entry) => entry.id === "devin");
+    if (!server) throw new Error("Expected devin fixture");
+    const command = [process.execPath, "helper.js"];
+    const submit = async (stdin: { write: (value: string) => void }, value?: string) => {
+      if (value) {
+        stdin.write(value);
+        await waitForStateUpdate();
+      }
+      stdin.write(KEYS.ENTER);
+      await waitForStateUpdate();
+    };
+
+    const edit = render(<EditServerScreen server={server} type="remote" onBack={() => {}} onSaved={() => {}} />);
+    await waitForStateUpdate();
+    for (let step = 0; step < 3; step++) await submit(edit.stdin);
+    edit.stdin.write(KEYS.DOWN);
+    await waitForStateUpdate();
+    await submit(edit.stdin, JSON.stringify(command));
+    await submit(edit.stdin, "n");
+    expect(mockConfigService.updateRemoteServer).toHaveBeenLastCalledWith("devin", expect.objectContaining({
+      bearerToken: undefined,
+      bearerTokenCommand: command,
+    }));
+    edit.unmount();
+
+    const configured = remoteServers.find((entry) => entry.id === "devin") ?? server;
+    const clear = render(<EditServerScreen server={configured} type="remote" onBack={() => {}} onSaved={() => {}} />);
+    await waitForStateUpdate();
+    for (let step = 0; step < 3; step++) await submit(clear.stdin);
+    expect(clear.lastFrame()).not.toContain("helper.js");
+    clear.stdin.write(KEYS.DOWN);
+    await waitForStateUpdate();
+    await submit(clear.stdin);
+    await submit(clear.stdin, "n");
+    expect(mockConfigService.updateRemoteServer).toHaveBeenLastCalledWith("devin", expect.objectContaining({
+      bearerToken: undefined,
+      bearerTokenCommand: undefined,
+    }));
+  });
+
   it("allows editing stdio env vars through the edit flow", async () => {
     const localWithoutEnv = localServers.find((s) => s.id === "sardineinternalsandbox") as LocalServer;
     const onSaved = vi.fn();

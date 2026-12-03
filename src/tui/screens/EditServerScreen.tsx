@@ -6,6 +6,7 @@
 import React, { useState, useCallback, useMemo, useEffect } from "react";
 import { Box, Text, useInput } from "ink";
 import TextInput from "ink-text-input";
+import { CredentialInput } from "./CredentialInput.js";
 import SelectInput from "ink-select-input";
 import { ScreenLayout } from "../components/index.js";
 import { getConfigService } from "../../services/config.service.js";
@@ -63,14 +64,21 @@ export function EditServerScreen({
           type === "remote" && (server as RemoteServer).bearerToken
             ? REDACTED_PLACEHOLDER
             : "",
+        tokenCommand: type === "remote" ? (server as RemoteServer).bearerTokenCommand : undefined,
         oauthEnabled: type === "remote" ? Boolean((server as RemoteServer).oauth?.enabled) : false,
         clientId: type === "remote" ? (server as RemoteServer).oauth?.clientId || "" : "",
-        clientSecret: type === "remote" ? (server as RemoteServer).oauth?.clientSecret || "" : "",
+        clientSecret:
+          type === "remote" && (server as RemoteServer).oauth?.clientSecret
+            ? REDACTED_PLACEHOLDER
+            : "",
+        clientSecretCommand:
+          type === "remote" ? (server as RemoteServer).oauth?.clientSecretCommand : undefined,
         scopes:
           type === "remote" && (server as RemoteServer).oauth?.scopes
             ? (server as RemoteServer).oauth!.scopes!.join(" ")
             : "",
         authServerUrl: type === "remote" ? (server as RemoteServer).oauth?.authServerUrl || "" : "",
+        tokenEndpoint: type === "remote" ? (server as RemoteServer).oauth?.tokenEndpoint || "" : "",
       }),
     [server, type]
   );
@@ -111,8 +119,8 @@ export function EditServerScreen({
     onSaved({ ...(server as LocalServer), ...prepared.data });
   }, [configService, form, onSaved, refreshDaemonIfRunning, server]);
 
-  const saveRemoteServer = useCallback(() => {
-    const prepared = prepareRemoteServerUpdates(form);
+  const saveRemoteServer = useCallback((fields = form) => {
+    const prepared = prepareRemoteServerUpdates(fields, server as RemoteServer);
     if (!prepared.success || !prepared.data) {
       setError(prepared.error || "Failed to update server");
       return;
@@ -127,14 +135,6 @@ export function EditServerScreen({
     refreshDaemonIfRunning();
     onSaved({ ...(server as RemoteServer), ...prepared.data });
   }, [configService, form, onSaved, refreshDaemonIfRunning, server]);
-
-  const handleSubmit = useCallback(() => {
-    if (type === "local") {
-      saveLocalServer();
-    } else {
-      saveRemoteServer();
-    }
-  }, [saveLocalServer, saveRemoteServer, type]);
 
   useInput((_input, key) => {
     if (!key.escape) return;
@@ -169,6 +169,8 @@ export function EditServerScreen({
         setStep(Step.ClientSecret);
       } else if (step === Step.AuthServer) {
         setStep(Step.Scopes);
+      } else if (step === Step.TokenEndpoint) {
+        setStep(Step.AuthServer);
       }
     }
   });
@@ -181,8 +183,7 @@ export function EditServerScreen({
       footer={
         type === "remote" ? (
           <Text dimColor>
-            Tokens are masked. Leave '{REDACTED_PLACEHOLDER}' to keep the existing token or clear the
-            field to remove it.
+            Leave '{REDACTED_PLACEHOLDER}' to keep the existing credential. Choose None to remove it.
           </Text>
         ) : undefined
       }
@@ -225,7 +226,7 @@ export function EditServerScreen({
           <>
             <Text color={theme.colors.success}>Environment variables</Text>
             <Text dimColor>Format: KEY=VALUE pairs, separated by space or comma. Leave blank to clear.</Text>
-            <TextInput value={form.env} onChange={(value) => updateForm({ env: value })} onSubmit={handleSubmit} />
+            <TextInput value={form.env} onChange={(value) => updateForm({ env: value })} onSubmit={saveLocalServer} />
           </>
         )}
 
@@ -259,10 +260,13 @@ export function EditServerScreen({
         {type === "remote" && step === Step.Token && (
           <>
             <Text color={theme.colors.success}>Bearer token (optional)</Text>
-            <TextInput
+            <CredentialInput
               value={form.token}
-              onChange={(value) => updateForm({ token: value })}
-              onSubmit={() => setStep(Step.OauthToggle)}
+              command={form.tokenCommand}
+              onSubmit={(value, command) => {
+                updateForm({ token: value, tokenCommand: command });
+                setStep(Step.OauthToggle);
+              }}
             />
           </>
         )}
@@ -275,11 +279,12 @@ export function EditServerScreen({
               onChange={(value) => updateForm({ oauthEnabled: value.trim().toLowerCase().startsWith("y") })}
               onSubmit={(value) => {
                 const enable = value.trim().toLowerCase().startsWith("y");
-                updateForm({ oauthEnabled: enable });
-                setStep(enable ? Step.ClientId : Step.Name);
-                if (!enable) {
-                  saveRemoteServer();
+                if (enable) {
+                  updateForm({ oauthEnabled: true });
+                  setStep(Step.ClientId);
+                  return;
                 }
+                saveRemoteServer({ ...form, oauthEnabled: false });
               }}
             />
           </>
@@ -299,10 +304,13 @@ export function EditServerScreen({
         {type === "remote" && step === Step.ClientSecret && (
           <>
             <Text color={theme.colors.success}>OAuth Client Secret (optional)</Text>
-            <TextInput
+            <CredentialInput
               value={form.clientSecret}
-              onChange={(value) => updateForm({ clientSecret: value })}
-              onSubmit={() => setStep(Step.Scopes)}
+              command={form.clientSecretCommand}
+              onSubmit={(value, command) => {
+                updateForm({ clientSecret: value, clientSecretCommand: command });
+                setStep(Step.Scopes);
+              }}
             />
           </>
         )}
@@ -320,11 +328,27 @@ export function EditServerScreen({
 
         {type === "remote" && step === Step.AuthServer && (
           <>
-            <Text color={theme.colors.success}>Auth Server URL (optional)</Text>
+            <Text color={theme.colors.success}>
+              {form.clientSecretCommand ? "OAuth issuer URL (HTTPS)" : "Auth Server URL (optional)"}
+            </Text>
             <TextInput
               value={form.authServerUrl}
               onChange={(value) => updateForm({ authServerUrl: value })}
-              onSubmit={handleSubmit}
+              onSubmit={(value) => {
+                if (form.clientSecretCommand) setStep(Step.TokenEndpoint);
+                else saveRemoteServer({ ...form, authServerUrl: value });
+              }}
+            />
+          </>
+        )}
+
+        {type === "remote" && step === Step.TokenEndpoint && (
+          <>
+            <Text color={theme.colors.success}>OAuth token endpoint (HTTPS)</Text>
+            <TextInput
+              value={form.tokenEndpoint}
+              onChange={(value) => updateForm({ tokenEndpoint: value })}
+              onSubmit={(value) => saveRemoteServer({ ...form, tokenEndpoint: value })}
             />
           </>
         )}

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { execSync } from "child_process";
+import { execSync, spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -31,6 +31,97 @@ describe("CLI CRUD flows with sardine config", () => {
   const cliEnv = (): Record<string, string | undefined> => ({
     ...process.env,
     MCP_MANAGER_CONFIG_DIR: testConfigDir,
+  });
+
+  const runCli = (...args: string[]) =>
+    spawnSync(process.execPath, ["bin/cli.js", ...args], { env: cliEnv(), encoding: "utf8" });
+
+  it("adds, replaces, and clears a bearer token command through the CLI", () => {
+    const command = JSON.stringify([process.execPath, "helper.js", "literal argument"]);
+    expect(
+      runCli(
+        "add",
+        "helper",
+        "-t",
+        "http",
+        "-u",
+        "https://api.test/mcp",
+        "--token-command",
+        command
+      ).status
+    ).toBe(0);
+    const server = () =>
+      JSON.parse(fs.readFileSync(configPath, "utf8")).remoteServers.find(
+        (s: { id: string }) => s.id === "helper"
+      );
+    expect(server().bearerTokenCommand).toEqual(JSON.parse(command));
+
+    const rejected = runCli("edit", "helper", "--url", "https://api.test/new-mcp");
+    expect(rejected.status).toBe(1);
+    expect(rejected.stdout).toContain("Re-enter or remove the credential command");
+    expect(server().url).toBe("https://api.test/mcp");
+    expect(
+      runCli("edit", "helper", "--url", "https://api.test/new-mcp", "--token-command", command)
+        .status
+    ).toBe(0);
+    expect(runCli("list", "--json").stdout).not.toContain("helper.js");
+
+    expect(runCli("edit", "helper", "--clear-token-command", "--token", "replacement").status).toBe(
+      0
+    );
+    expect(server().bearerTokenCommand).toBeUndefined();
+    expect(server().bearerToken).toBe("replacement");
+  });
+
+  it("replaces a literal OAuth client secret and clears its old saved credentials", () => {
+    const args = ["--oauth", "--client-id", "local-client", "--auth-server", "https://issuer.test"];
+    expect(
+      runCli(
+        "add",
+        "oauth-helper",
+        "-t",
+        "http",
+        "-u",
+        "https://api.test/mcp",
+        ...args,
+        "--client-secret",
+        "previous-secret"
+      ).status
+    ).toBe(0);
+    const tokensPath = path.join(testConfigDir, "oauth-tokens.json");
+    fs.writeFileSync(
+      tokensPath,
+      JSON.stringify({
+        "oauth-helper": { clientSecret: "previous-secret" },
+        "other-server": { accessToken: "keep" },
+      })
+    );
+    const command = JSON.stringify([process.execPath, "helper.js"]);
+    expect(
+      runCli(
+        "edit",
+        "oauth-helper",
+        "--client-secret-command",
+        command,
+        "--oauth-token-endpoint",
+        "https://issuer.test/token"
+      ).status
+    ).toBe(0);
+    const server = () =>
+      JSON.parse(fs.readFileSync(configPath, "utf8")).remoteServers.find(
+        (s: { id: string }) => s.id === "oauth-helper"
+      );
+    expect(server().oauth).toMatchObject({
+      clientSecretCommand: JSON.parse(command),
+      tokenEndpoint: "https://issuer.test/token",
+    });
+    expect(server().oauth.clientSecret).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(tokensPath, "utf8"))).toEqual({
+      "other-server": { accessToken: "keep" },
+    });
+    expect(runCli("edit", "oauth-helper", "--clear-client-secret-command").status).toBe(0);
+    expect(server().oauth.clientSecretCommand).toBeUndefined();
+    expect(server().oauth.tokenEndpoint).toBeUndefined();
   });
 
   it("removes and re-adds the stdio server via CLI", () => {

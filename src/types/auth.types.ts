@@ -80,6 +80,9 @@ export interface PendingAuthorization {
   tokenEndpoint: string;
   clientId: string;
   clientSecret?: string;
+  usesClientSecretCommand?: true;
+  oauthIssuer?: string;
+  serverTransport?: "http" | "sse";
   scopes?: string[];
   createdAt: number;
 }

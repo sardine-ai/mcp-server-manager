@@ -24,6 +24,7 @@ import { createLogger } from "../shared/logger.js";
 import { formatTokens } from "../shared/formatters.js";
 import { evaluateDaemonVersion } from "../shared/version-report.js";
 import type { LocalServer, RemoteServer, ServerToolFilter, Settings } from "../types/index.js";
+import { isRemoteServer } from "../types/index.js";
 import { VERSION } from "../shared/version.js";
 import { getEnabledTokenTotal } from "./utils/tokenTotals.js";
 
@@ -503,13 +504,14 @@ export function App({ onExit }: AppProps): React.ReactElement {
           };
         }
         let updatedRemoteServers = prev.remoteServers;
-        if (type === "remote" && result.requiresAuth) {
-          configService.updateRemoteServer(server.id, {
-            oauth: { enabled: true },
-          });
-          updatedRemoteServers = prev.remoteServers.map((s) =>
-            s.id === server.id ? { ...s, oauth: { ...(s.oauth || {}), enabled: true } } : s
-          );
+        if (isRemoteServer(server) && result.requiresAuth && !server.oauth?.enabled) {
+          const oauth = { ...server.oauth, enabled: true };
+          const update = configService.updateRemoteServer(server.id, { oauth });
+          if (update.success) {
+            updatedRemoteServers = prev.remoteServers.map((s) =>
+              s.id === server.id ? { ...s, oauth } : s
+            );
+          }
         }
         return {
           ...prev,

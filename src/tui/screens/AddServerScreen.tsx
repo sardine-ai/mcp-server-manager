@@ -5,6 +5,7 @@
 import React, { useState, useCallback } from "react";
 import { Box, Text, useInput, useApp } from "ink";
 import TextInput from "ink-text-input";
+import { CredentialInput } from "./CredentialInput.js";
 import SelectInput from "ink-select-input";
 import Spinner from "ink-spinner";
 import open from "open";
@@ -103,6 +104,9 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
         case Step.AuthServer:
           setStep(Step.Scopes);
           break;
+        case Step.TokenEndpoint:
+          setStep(Step.AuthServer);
+          break;
         case Step.Done:
           if (!isTesting) {
             onBack();
@@ -176,8 +180,14 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
         const test = await testingService.testRemoteServer(prepared.data, true);
         if (test.requiresAuth) {
           setStep(Step.Authenticating);
-          await configService.updateRemoteServer(prepared.data.id, { oauth: { enabled: true } });
-          const updatedServer = { ...prepared.data, oauth: { enabled: true } };
+          const updatedServer = { ...prepared.data, oauth: { ...prepared.data.oauth, enabled: true } };
+          if (!prepared.data.oauth?.enabled) {
+            const update = configService.updateRemoteServer(prepared.data.id, { oauth: updatedServer.oauth });
+            if (!update.success) {
+              setTestResult({ success: false, error: update.error || "Could not enable OAuth" });
+              return;
+            }
+          }
           const authService = getAuthService();
           const flow = await authService.startOAuthFlow(updatedServer, test.authRequirements);
 
@@ -293,8 +303,8 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
   );
 
   const handleTokenSubmit = useCallback(
-    (value: string) => {
-      updateForm({ token: value.trim() });
+    (value: string, command?: string[]) => {
+      updateForm({ token: value.trim(), tokenCommand: command });
       setError(null);
       setStep(Step.OauthToggle);
     },
@@ -305,17 +315,13 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
     (input: string) => {
       const answer = input.trim().toLowerCase();
       const enable = answer === "y" || answer === "yes";
-      setForm((prev) => {
-        const next = { ...prev, oauthEnabled: enable };
-        if (!enable) {
-          void finalizeRemoteServer(next);
-        }
-        return next;
-      });
       setError(null);
-      setStep(enable ? Step.ClientId : Step.Testing);
+      const next = { ...form, oauthEnabled: enable };
+      setForm(next);
+      if (enable) setStep(Step.ClientId);
+      else void finalizeRemoteServer(next);
     },
-    [finalizeRemoteServer]
+    [finalizeRemoteServer, form]
   );
 
   const handleClientIdSubmit = useCallback(
@@ -328,8 +334,8 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
   );
 
   const handleClientSecretSubmit = useCallback(
-    (value: string) => {
-      updateForm({ clientSecret: value.trim() });
+    (value: string, command?: string[]) => {
+      updateForm({ clientSecret: value.trim(), clientSecretCommand: command });
       setError(null);
       setStep(Step.Scopes);
     },
@@ -347,14 +353,13 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
 
   const handleAuthServerSubmit = useCallback(
     (value: string) => {
-      setForm((prev) => {
-        const next = { ...prev, authServerUrl: value.trim() };
-        void finalizeRemoteServer(next);
-        return next;
-      });
       setError(null);
+      const next = { ...form, authServerUrl: value.trim() };
+      setForm(next);
+      if (next.clientSecretCommand) setStep(Step.TokenEndpoint);
+      else void finalizeRemoteServer(next);
     },
-    [finalizeRemoteServer]
+    [finalizeRemoteServer, form]
   );
 
   // Build summary of completed fields for context
@@ -368,10 +373,13 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
     if (form.url && ![Step.Name, Step.Type, Step.Url].includes(step)) completedFields.push({ label: "URL", value: form.url });
   }
 
-  const currentSteps = form.serverType === "stdio" ? LOCAL_STEPS
-    : form.oauthEnabled ? REMOTE_OAUTH_STEPS
-    : form.serverType ? REMOTE_STEPS
-    : LOCAL_STEPS;
+  let currentSteps = LOCAL_STEPS;
+  if (form.serverType === "http" || form.serverType === "sse") {
+    currentSteps = form.oauthEnabled ? REMOTE_OAUTH_STEPS : REMOTE_STEPS;
+    if (form.oauthEnabled && form.clientSecretCommand) {
+      currentSteps = [...currentSteps, Step.TokenEndpoint];
+    }
+  }
   const currentStepIdx = currentSteps.indexOf(step);
   const isFormStep = currentStepIdx >= 0;
   const stepProgress = isFormStep ? `Step ${currentStepIdx + 1}/${currentSteps.length}` : "";
@@ -488,14 +496,11 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
       {step === Step.Token && (
         <Box flexDirection="column">
           <Text bold>Bearer token (optional):</Text>
-          <Box marginTop={1}>
-            <Text color={theme.colors.inputPrompt}>&gt; </Text>
-            <TextInput
-              value={form.token}
-              onChange={(value) => updateForm({ token: value })}
-              onSubmit={handleTokenSubmit}
-            />
-          </Box>
+          <CredentialInput
+            value={form.token}
+            command={form.tokenCommand}
+            onSubmit={handleTokenSubmit}
+          />
         </Box>
       )}
 
@@ -535,14 +540,11 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
       {step === Step.ClientSecret && (
         <Box flexDirection="column">
           <Text bold>OAuth Client Secret (optional):</Text>
-          <Box marginTop={1}>
-            <Text color={theme.colors.inputPrompt}>&gt; </Text>
-            <TextInput
-              value={form.clientSecret}
-              onChange={(value) => updateForm({ clientSecret: value })}
-              onSubmit={handleClientSecretSubmit}
-            />
-          </Box>
+          <CredentialInput
+            value={form.clientSecret}
+            command={form.clientSecretCommand}
+            onSubmit={handleClientSecretSubmit}
+          />
         </Box>
       )}
 
@@ -562,7 +564,9 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
 
       {step === Step.AuthServer && (
         <Box flexDirection="column">
-          <Text bold>Auth Server URL (optional, overrides discovery):</Text>
+          <Text bold>
+            {form.clientSecretCommand ? "OAuth issuer URL (HTTPS)" : "Auth Server URL (optional)"}
+          </Text>
           <Box marginTop={1}>
             <Text color={theme.colors.inputPrompt}>&gt; </Text>
             <TextInput
@@ -571,6 +575,20 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
               onSubmit={handleAuthServerSubmit}
             />
           </Box>
+        </Box>
+      )}
+
+      {step === Step.TokenEndpoint && (
+        <Box flexDirection="column">
+          <Text bold>OAuth token endpoint (HTTPS)</Text>
+          <TextInput
+            value={form.tokenEndpoint}
+            onChange={(value) => updateForm({ tokenEndpoint: value })}
+            onSubmit={(value) => {
+              setError(null);
+              void finalizeRemoteServer({ ...form, tokenEndpoint: value.trim() });
+            }}
+          />
         </Box>
       )}
 

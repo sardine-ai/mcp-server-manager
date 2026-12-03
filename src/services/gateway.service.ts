@@ -30,6 +30,13 @@ import { getEnvironmentService } from "./environment.service.js";
 import { getProfileService } from "./profile.service.js";
 import { getAllowedOrigins } from "./settings.service.js";
 import { createTransportAuthProvider } from "./oauth-transport.provider.js";
+import {
+  CredentialCommandError,
+  credentialFetch,
+  resolveBearerTokenCommand,
+  usesCredentialCommand,
+  validateCredentialCommands,
+} from "./credential-command.service.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -344,15 +351,28 @@ async function connectRemoteServer(server: RemoteServer): Promise<ConnectedServe
   try {
     logger.info(`Connecting to remote server: ${server.name} (${server.type})`);
 
+    validateCredentialCommands(server);
     const url = new URL(server.url);
     const headers: Record<string, string> = { ...(server.headers || {}) };
     const transportOptions: {
       requestInit?: { headers: Record<string, string> };
       authProvider?: ReturnType<typeof createTransportAuthProvider>;
+      fetch?: typeof fetch;
     } = {};
 
+    if (usesCredentialCommand(server)) {
+      transportOptions.fetch = credentialFetch(server);
+    }
+
     // Check for static bearer token first
-    if (server.bearerToken) {
+    if (server.bearerTokenCommand) {
+      const token = await resolveBearerTokenCommand(server, configService.getPaths().configDir);
+      headers["Authorization"] = `Bearer ${token}`;
+    } else if (server.oauth?.clientSecretCommand) {
+      const token = await authService.getValidToken(server);
+      if (!token) throw new CredentialCommandError("OAuth login or refresh required");
+      headers["Authorization"] = `Bearer ${token}`;
+    } else if (server.bearerToken) {
       headers["Authorization"] = `Bearer ${server.bearerToken}`;
     } else if (server.oauth?.enabled) {
       // Use SDK auth provider to auto-refresh OAuth tokens
@@ -402,7 +422,11 @@ async function connectRemoteServer(server: RemoteServer): Promise<ConnectedServe
       tools: enabledTools,
     };
   } catch (error) {
-    logger.error(`Failed to connect to remote server ${server.name}:`, error);
+    const detail =
+      usesCredentialCommand(server) && !(error instanceof CredentialCommandError)
+        ? "Credential-backed connection failed"
+        : error;
+    logger.error(`Failed to connect to remote server ${server.name}:`, detail);
     return null;
   }
 }

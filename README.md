@@ -36,6 +36,7 @@ This friction slows down development and makes server management error-prone.
 - 🎨 **Interactive TUI** - Beautiful terminal UI with keyboard shortcuts and customizable themes
 - ⚡ **Automatic Sync** - Changes propagate to all clients instantly
 - 🧪 **Built-in Testing** - Verify servers before using them
+- **Command-backed credentials** - Read bearer tokens and OAuth client secrets from local helpers. [Setup](docs/cli/servers.md#command-backed-credentials)
 - 📊 **Token Tracking** - Monitor context usage per server
 - 📦 **Profile Management** - Group servers for different contexts with cloning support
 - 🎨 **Theme Customization** - Choose from three color palettes (default, minimal, colorful)

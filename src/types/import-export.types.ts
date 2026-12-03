@@ -19,6 +19,7 @@ export interface ImportedServer {
   type?: TransportType;
   headers?: Record<string, string>;
   bearerToken?: string;
+  hasOAuthSettings?: true;
 }
 
 /** Export format types */
@@ -142,4 +143,5 @@ export interface MergeResults {
   updated: number;
   skipped: number;
   merged?: number;
+  warnings?: string[];
 }

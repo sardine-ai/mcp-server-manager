@@ -57,6 +57,93 @@ describe("ImportExportService", () => {
     resetConfigService();
   });
 
+  const importedHelper = [process.execPath, "local-helper.js"];
+  const importedRemote = {
+    id: "command-remote",
+    name: "Command Remote",
+    type: "http",
+    url: "https://service.test/mcp",
+    bearerTokenCommand: importedHelper,
+    oauth: { clientSecretCommand: importedHelper },
+  };
+
+  it.each([
+    ["mcpsm", { remoteServers: [importedRemote] }],
+    ["claude", { mcpServers: { "command-remote": importedRemote } }],
+    ["vscode", { servers: { "command-remote": importedRemote } }],
+    ["zed", { context_servers: { "command-remote": importedRemote } }],
+    ["array", [importedRemote]],
+  ])("ignores imported helpers in %s configs", (format, payload) => {
+    const parsed = importExportService.parseImportData(payload);
+    expect(parsed?.format).toBe(format);
+    expect(parsed?.warnings).toEqual([
+      "Ignored a credential command in the import. Configure it locally.",
+    ]);
+    expect(parsed?.servers).toHaveLength(1);
+    expect(importExportService.mergeServers(parsed?.servers ?? []).added).toBe(1);
+    expect(configService.findRemoteServer("command-remote")).not.toHaveProperty(
+      "bearerTokenCommand"
+    );
+    expect(configService.findRemoteServer("command-remote")).not.toHaveProperty("oauth");
+  });
+
+  it("skips ambiguous remote records while accepting ordinary STDIO entries", () => {
+    const parsed = importExportService.parseImportData({
+      mcpServers: {
+        remote: { url: "https://service.test/mcp", command: "node" },
+        stdio: { command: "node", args: ["server.js"] },
+      },
+    });
+    expect(parsed?.servers.map((server) => server.id)).toEqual(["stdio"]);
+    expect(parsed?.warnings).toEqual([
+      "Skipped an ambiguous entry with both a remote transport and a STDIO command.",
+    ]);
+  });
+
+  it.each(["merge", "overwrite", "skip"] as const)(
+    "keeps the local helper on a compatible %s and blocks destination changes",
+    (strategy) => {
+      const { oauth: _oauth, ...server } = importedRemote;
+      expect(configService.addRemoteServer({ ...server, type: "http" }).success).toBe(true);
+      const decisions = new Map([[server.id, strategy]]);
+      const incoming = {
+        id: server.id,
+        name: "Updated",
+        serverType: "remote" as const,
+        url: server.url,
+        type: "http" as const,
+      };
+
+      const updated = importExportService.mergeServersWithDecisions([incoming], decisions);
+      expect(updated.skipped).toBe(strategy === "skip" ? 1 : 0);
+      for (const override of [
+        { url: "https://service.test/new-mcp" },
+        { type: "sse" as const },
+        { headers: { aUtHoRiZaTiOn: "competing-auth" } },
+        { headers: { Host: "other.test" } },
+        { bearerToken: "competing-auth" },
+        { hasOAuthSettings: true as const },
+      ]) {
+        const skipped = importExportService.mergeServersWithDecisions(
+          [{ ...incoming, ...override }],
+          decisions
+        );
+        expect(skipped.skipped).toBe(1);
+        if (strategy !== "skip")
+          expect(skipped.warnings?.[0]).toContain("edit its credential command");
+      }
+      expect(configService.findRemoteServer(server.id)).toMatchObject({
+        name: strategy === "skip" ? server.name : incoming.name,
+        url: server.url,
+        type: "http",
+        bearerTokenCommand: importedHelper,
+      });
+      for (const format of ["mcpsm", "json"] as const) {
+        expect(JSON.stringify(importExportService.export(format))).not.toContain("local-helper.js");
+      }
+    }
+  );
+
   describe("parseImportData", () => {
     it("should parse Claude Desktop format with local servers", () => {
       const claudeConfig = {

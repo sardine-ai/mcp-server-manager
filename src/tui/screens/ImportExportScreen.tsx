@@ -41,6 +41,7 @@ interface ImportExportState {
   filePath: string;
   selectedFormat: ExportFormat | null;
   importedServers: ImportedServer[];
+  importWarnings: string[];
   importFormat: string | null;
   result: { success: boolean; message: string; details?: string[] } | null;
   overwrite: boolean;
@@ -98,6 +99,7 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
     filePath: "",
     selectedFormat: null,
     importedServers: [],
+    importWarnings: [],
     importFormat: null,
     result: null,
     overwrite: false,
@@ -129,7 +131,7 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
         setState((prev) => ({
           ...prev,
           view: "result",
-          result: { success: true, message: "No servers found in file" },
+          result: { success: true, message: "No servers found in file", details: result.warnings },
         }));
         return;
       }
@@ -140,6 +142,7 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
       setState((prev) => ({
         ...prev,
         importedServers: servers,
+        importWarnings: result.warnings ?? [],
         importFormat: result.format || "unknown",
         conflicts: conflictDetection.conflicts,
         conflictIndex: 0,
@@ -162,6 +165,7 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
     if (mergeResult.updated > 0) details.push(`Updated: ${mergeResult.updated}`);
     if (mergeResult.merged && mergeResult.merged > 0) details.push(`Merged: ${mergeResult.merged}`);
     if (mergeResult.skipped > 0) details.push(`Skipped: ${mergeResult.skipped}`);
+    details.push(...state.importWarnings, ...(mergeResult.warnings ?? []));
 
     setState((prev) => ({
       ...prev,
@@ -176,8 +180,9 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
       conflictIndex: 0,
       conflictDecisions: new Map(),
       importedServers: [],
+      importWarnings: [],
     }));
-  }, [state.importedServers, state.conflictDecisions, importExportService]);
+  }, [state.importedServers, state.conflictDecisions, state.importWarnings, importExportService]);
 
   // Handle import from client
   const handleImportClient = useCallback(
@@ -197,7 +202,7 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
         setState((prev) => ({
           ...prev,
           view: "result",
-          result: { success: true, message: "No servers found in client config" },
+          result: { success: true, message: "No servers found in client config", details: result.warnings },
         }));
         return;
       }
@@ -208,6 +213,7 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
       setState((prev) => ({
         ...prev,
         importedServers: servers,
+        importWarnings: result.warnings ?? [],
         importFormat: clientId,
         conflicts: conflictDetection.conflicts,
         conflictIndex: 0,
@@ -611,6 +617,9 @@ export function ImportExportScreen({ onBack }: ImportExportScreenProps): React.R
             Found {importedServers.length} server(s)
             {importFormat ? ` (${importFormat} format)` : ""}
           </Text>
+          {state.importWarnings.map((warning, index) => (
+            <Text key={index} color="yellow">{warning}</Text>
+          ))}
 
           <Box flexDirection="column" marginTop={1}>
             <Text dimColor>Servers to import:</Text>

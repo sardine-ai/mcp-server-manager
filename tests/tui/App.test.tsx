@@ -310,6 +310,31 @@ describe("App Component", () => {
       // Should show results or testing status
       expect(lastFrame()).toMatch(/Testing|tools|Complete/i);
     });
+
+    it("preserves a command-backed OAuth client when testing requires authentication", async () => {
+      const server = {
+        ...sampleRemoteServers[0],
+        oauth: {
+          enabled: true,
+          clientId: "registered-client",
+          clientSecretCommand: [process.execPath, "helper.js"],
+          authServerUrl: "https://issuer.test",
+          tokenEndpoint: "https://issuer.test/token",
+        },
+      };
+      mockConfigService.getRemoteServers.mockReturnValue([server]);
+      mockTestingService.testAllServersStreaming.mockImplementationOnce(async (onResult) => {
+        onResult({ server, type: "remote", result: { success: false, requiresAuth: true } });
+        return [];
+      });
+      const { stdin, lastFrame } = render(<App />);
+      stdin.write("x");
+      await waitForStateUpdate();
+
+      expect(lastFrame()).toContain("Testing Servers");
+      expect(mockTestingService.testAllServersStreaming).toHaveBeenCalled();
+      expect(mockConfigService.updateRemoteServer).not.toHaveBeenCalled();
+    });
   });
 
   describe("Message Display", () => {

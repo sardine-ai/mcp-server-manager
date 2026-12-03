@@ -2,7 +2,7 @@
  * Server commands - list, add, remove, edit, test
  */
 
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { colors, c } from "../../shared/colors.js";
 import { outputJson } from "../../shared/formatters.js";
 import { parseEnvInput, normalizeEnv } from "../../shared/env.js";
@@ -12,6 +12,7 @@ import { getTestingService } from "../../services/testing.service.js";
 import { getAuthService } from "../../services/auth.service.js";
 import type { LocalServer, RemoteServer, TransportType, OAuthConfig } from "../../types/index.js";
 import { redactServerForOutput } from "../../shared/redaction.js";
+import { parseCredentialCommand } from "../../services/credential-command.service.js";
 
 function parseHeaderOptions(
   input: unknown
@@ -107,7 +108,7 @@ export function registerServerCommands(program: Command): void {
           if (server.oauth?.enabled) {
             if (authService.hasValidToken(server)) {
               authStatus = ` · ${colors.green}OAuth${colors.reset}`;
-            } else if (authService.isRefreshable(server)) {
+            } else if (!server.oauth.clientSecretCommand && authService.isRefreshable(server)) {
               const token = await authService.getValidToken(server);
               if (token) {
                 authStatus = ` · ${colors.green}OAuth${colors.reset}`;
@@ -117,7 +118,7 @@ export function registerServerCommands(program: Command): void {
             } else {
               authStatus = ` · ${colors.red}OAuth (not auth'd)${colors.reset}`;
             }
-          } else if (server.bearerToken) {
+          } else if (server.bearerToken || server.bearerTokenCommand) {
             authStatus = ` · ${colors.gray}token${colors.reset}`;
           }
 
@@ -142,6 +143,11 @@ export function registerServerCommands(program: Command): void {
     )
     .option("-u, --url <url>", "Server URL (for http/sse)")
     .option("--token <token>", "Bearer token (for http/sse)")
+    .addOption(
+      new Option("--token-command <argv-json>", "Bearer token command (for http/sse)")
+        .argParser(parseCredentialCommand)
+        .conflicts("token")
+    )
     .option(
       "--header <header...>",
       "HTTP header(s) for http/sse servers (KEY=VALUE, space/comma separated)"
@@ -149,6 +155,15 @@ export function registerServerCommands(program: Command): void {
     .option("--oauth", "Enable OAuth authentication (for http/sse)")
     .option("--client-id <id>", "OAuth client ID (optional)")
     .option("--client-secret <secret>", "OAuth client secret (optional)")
+    .addOption(
+      new Option("--client-secret-command <argv-json>", "OAuth client secret command")
+        .argParser(parseCredentialCommand)
+        .conflicts("clientSecret")
+    )
+    .option(
+      "--oauth-token-endpoint <url>",
+      "Pinned HTTPS token endpoint for an OAuth client secret command"
+    )
     .option("--scopes <scopes>", "OAuth scopes (comma-separated)")
     .option("--auth-server <url>", "OAuth authorization server URL (optional)")
     .option("--test", "Test the server after adding")
@@ -171,6 +186,13 @@ export function registerServerCommands(program: Command): void {
       }
 
       if (serverType === "stdio") {
+        if (
+          options.tokenCommand ||
+          options.clientSecretCommand ||
+          options.oauthTokenEndpoint !== undefined
+        ) {
+          throw new Error("Credential commands are available for HTTP and SSE servers");
+        }
         // Local server
         const command = options.command;
         if (!command) {
@@ -247,6 +269,13 @@ export function registerServerCommands(program: Command): void {
         if (options.token) {
           server.bearerToken = options.token;
         }
+        if (options.tokenCommand) server.bearerTokenCommand = options.tokenCommand;
+        if (options.clientSecretCommand && !options.oauth) {
+          throw new Error("--client-secret-command requires --oauth");
+        }
+        if (options.oauthTokenEndpoint !== undefined && !options.clientSecretCommand) {
+          throw new Error("--oauth-token-endpoint requires --client-secret-command");
+        }
 
         if (options.header !== undefined) {
           const parsedHeaders = parseHeaderOptions(options.header);
@@ -270,6 +299,10 @@ export function registerServerCommands(program: Command): void {
           }
           if (options.clientSecret) {
             oauthConfig.clientSecret = options.clientSecret;
+          }
+          if (options.clientSecretCommand) {
+            oauthConfig.clientSecretCommand = options.clientSecretCommand;
+            oauthConfig.tokenEndpoint = options.oauthTokenEndpoint;
           }
           if (options.scopes) {
             oauthConfig.scopes = options.scopes.split(",").map((s: string) => s.trim());
@@ -404,6 +437,12 @@ export function registerServerCommands(program: Command): void {
     .option("-u, --url <url>", "New URL (remote only)")
     .option("-t, --type <type>", "New type: http or sse (remote only)")
     .option("--token <token>", "New bearer token (remote only)")
+    .addOption(
+      new Option("--token-command <argv-json>", "Set the bearer token command (remote only)")
+        .argParser(parseCredentialCommand)
+        .conflicts(["token", "clearTokenCommand"])
+    )
+    .option("--clear-token-command", "Remove the bearer token command (remote only)")
     .option(
       "--header <header...>",
       "HTTP header(s) to merge into remote server headers (KEY=VALUE, space/comma separated)"
@@ -412,6 +451,16 @@ export function registerServerCommands(program: Command): void {
     .option("--no-oauth", "Disable OAuth authentication (remote only)")
     .option("--client-id <id>", "OAuth client ID (remote only)")
     .option("--client-secret <secret>", "OAuth client secret (remote only)")
+    .addOption(
+      new Option("--client-secret-command <argv-json>", "Set the OAuth client secret command")
+        .argParser(parseCredentialCommand)
+        .conflicts(["clientSecret", "clearClientSecretCommand"])
+    )
+    .option("--clear-client-secret-command", "Remove the OAuth client secret command")
+    .option(
+      "--oauth-token-endpoint <url>",
+      "Pinned HTTPS token endpoint for an OAuth client secret command"
+    )
     .option("--scopes <scopes>", "OAuth scopes (comma-separated, remote only)")
     .option("--auth-server <url>", "OAuth authorization server URL (remote only)")
     .option("-c, --command <command>", "New command (local only)")
@@ -432,6 +481,15 @@ export function registerServerCommands(program: Command): void {
       const { server, type } = result;
 
       if (type === "local") {
+        if (
+          options.tokenCommand ||
+          options.clearTokenCommand ||
+          options.clientSecretCommand ||
+          options.clearClientSecretCommand ||
+          options.oauthTokenEndpoint !== undefined
+        ) {
+          throw new Error("Credential commands are available for HTTP and SSE servers");
+        }
         const updates: Partial<LocalServer> = {};
         if (options.name) updates.name = options.name;
         if (options.command) updates.command = options.command;
@@ -464,7 +522,15 @@ export function registerServerCommands(program: Command): void {
         if (options.name) updates.name = options.name;
         if (options.url) updates.url = options.url;
         if (options.type) updates.type = options.type as TransportType;
-        if (options.token) updates.bearerToken = options.token;
+        if (options.token !== undefined) {
+          updates.bearerToken = options.token || undefined;
+          updates.bearerTokenCommand = undefined;
+        }
+        if (options.clearTokenCommand) updates.bearerTokenCommand = undefined;
+        if (options.tokenCommand) {
+          updates.bearerTokenCommand = options.tokenCommand;
+          updates.bearerToken = undefined;
+        }
         if (options.header !== undefined) {
           const parsedHeaders = parseHeaderOptions(options.header);
           if (!parsedHeaders.success) {
@@ -477,37 +543,47 @@ export function registerServerCommands(program: Command): void {
           };
         }
 
-        // Handle OAuth configuration
-        if (options.oauth === true) {
-          // Enable OAuth
-          const oauthConfig: OAuthConfig = {
-            enabled: true,
-            ...(remoteServer.oauth || {}),
-          };
-
-          if (options.clientId) oauthConfig.clientId = options.clientId;
-          if (options.clientSecret) oauthConfig.clientSecret = options.clientSecret;
-          if (options.scopes)
-            oauthConfig.scopes = options.scopes.split(",").map((s: string) => s.trim());
-          if (options.authServer) oauthConfig.authServerUrl = options.authServer;
-
-          updates.oauth = oauthConfig;
-        } else if (options.oauth === false) {
-          // Disable OAuth
+        const oauthEnabled = options.oauth ?? remoteServer.oauth?.enabled;
+        if (
+          !oauthEnabled &&
+          (options.clientSecretCommand || options.oauthTokenEndpoint !== undefined)
+        ) {
+          throw new Error("Enable OAuth to configure an OAuth client secret command");
+        }
+        if (options.oauth === false) {
           updates.oauth = { enabled: false };
-        } else if (remoteServer.oauth?.enabled) {
-          // Update existing OAuth config
-          const oauthConfig: OAuthConfig = { ...remoteServer.oauth };
-
+        } else if (
+          oauthEnabled &&
+          (options.oauth ||
+            options.clientId ||
+            options.clientSecret ||
+            options.scopes ||
+            options.authServer ||
+            options.clientSecretCommand ||
+            options.clearClientSecretCommand ||
+            options.oauthTokenEndpoint !== undefined)
+        ) {
+          const oauthConfig: OAuthConfig = { ...remoteServer.oauth, enabled: true };
           if (options.clientId) oauthConfig.clientId = options.clientId;
+          if (options.clearClientSecretCommand || options.clientSecret) {
+            oauthConfig.clientSecretCommand = undefined;
+            oauthConfig.tokenEndpoint = undefined;
+          }
           if (options.clientSecret) oauthConfig.clientSecret = options.clientSecret;
+          if (options.clientSecretCommand) {
+            oauthConfig.clientSecretCommand = options.clientSecretCommand;
+            oauthConfig.clientSecret = undefined;
+          }
+          if (options.oauthTokenEndpoint !== undefined) {
+            if (!oauthConfig.clientSecretCommand) {
+              throw new Error("--oauth-token-endpoint requires an OAuth client secret command");
+            }
+            oauthConfig.tokenEndpoint = options.oauthTokenEndpoint;
+          }
           if (options.scopes)
             oauthConfig.scopes = options.scopes.split(",").map((s: string) => s.trim());
           if (options.authServer) oauthConfig.authServerUrl = options.authServer;
-
-          if (options.clientId || options.clientSecret || options.scopes || options.authServer) {
-            updates.oauth = oauthConfig;
-          }
+          updates.oauth = oauthConfig;
         }
 
         if (Object.keys(updates).length === 0) {
@@ -519,7 +595,11 @@ export function registerServerCommands(program: Command): void {
         if (updateResult.success) {
           console.log(`${c.checkmark} Server '${server.name}' updated`);
 
-          if (updates.oauth?.enabled === true && !remoteServer.oauth?.enabled) {
+          if (
+            updates.oauth?.enabled === true &&
+            (!remoteServer.oauth?.enabled ||
+              (updates.oauth.clientSecretCommand && !remoteServer.oauth.clientSecretCommand))
+          ) {
             console.log(
               `${colors.gray}OAuth enabled. Run 'mcpsm auth login ${server.id}' to authenticate.${colors.reset}`
             );

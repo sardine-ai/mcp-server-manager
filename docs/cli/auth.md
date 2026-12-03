@@ -106,6 +106,8 @@ OAuth tokens are stored as local JSON in:
 
 - `~/.mcp-manager/oauth-tokens.json`
 
+For a command-backed OAuth client secret, the token store contains the issued access and refresh tokens and their binding to the resource, client, and token endpoint. The helper output goes directly into the exchange or refresh request.
+
 Each token update reads the latest file and changes only that server's entry.
 Refresh results are discarded if the server's credentials changed during the request.
 OAuth logs include the server ID, process ID, expiry time, and refresh failure status

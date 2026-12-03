@@ -61,7 +61,7 @@ describe("AddServerScreen", () => {
     );
     mockConfigService.addLocalServer.mockReturnValue({ success: true });
     mockConfigService.addRemoteServer.mockReturnValue({ success: true });
-    mockConfigService.updateRemoteServer.mockResolvedValue({ success: true });
+    mockConfigService.updateRemoteServer.mockReturnValue({ success: true });
     mockTestingService.testLocalServer.mockResolvedValue({ success: true, toolCount: 5 });
     mockTestingService.testRemoteServer.mockResolvedValue({ success: true, toolCount: 3 });
     mockDaemonService.isDaemonRunning.mockReturnValue({ running: false, pid: null });
@@ -251,6 +251,71 @@ describe("AddServerScreen", () => {
         true
       );
       expect(lastFrame()).toContain("OK");
+    });
+
+    it("preserves OAuth client credentials when the server requires authentication", async () => {
+      const { stdin, lastFrame } = render(<AddServerScreen onBack={mockOnBack} />);
+      mockTestingService.testRemoteServer.mockResolvedValueOnce({
+        success: false,
+        requiresAuth: true,
+      });
+
+      await submitInput(stdin, "OAuth Credentials");
+      stdin.write(KEYS.DOWN);
+      await waitForStateUpdate();
+      await submitInput(stdin);
+      await submitInput(stdin, "https://remote.test/mcp");
+      await submitInput(stdin);
+      await submitInput(stdin, "y");
+      await submitInput(stdin, "client-id");
+      await submitInput(stdin, "client-secret");
+      await submitInput(stdin);
+      await submitInput(stdin);
+
+      const expected = expect.objectContaining({
+        oauth: { enabled: true, clientId: "client-id", clientSecret: "client-secret" },
+      });
+      expect(mockConfigService.addRemoteServer).toHaveBeenCalledWith(expected);
+      expect(mockConfigService.updateRemoteServer).not.toHaveBeenCalled();
+      expect(mockAuthService.startOAuthFlow).toHaveBeenCalledWith(expected, undefined);
+      expect(mockTestingService.testRemoteServer).toHaveBeenLastCalledWith(expected);
+      expect(lastFrame()).toContain("OK");
+    });
+
+    it("adds an OAuth client secret command with an explicit issuer and token endpoint", async () => {
+      const { stdin } = render(<AddServerScreen onBack={mockOnBack} />);
+      const command = [process.execPath, "helper.js"];
+      mockTestingService.testRemoteServer.mockResolvedValueOnce({
+        success: false,
+        requiresAuth: true,
+      });
+      await submitInput(stdin, "OAuth Command");
+      stdin.write(KEYS.DOWN);
+      await waitForStateUpdate();
+      await submitInput(stdin);
+      await submitInput(stdin, "https://remote.test/mcp");
+      await submitInput(stdin);
+      await submitInput(stdin, "y");
+      await submitInput(stdin, "pre-registered-client");
+      stdin.write(KEYS.DOWN);
+      await waitForStateUpdate();
+      await submitInput(stdin, JSON.stringify(command));
+      await submitInput(stdin);
+      await submitInput(stdin, "https://issuer.test");
+      await submitInput(stdin, "https://issuer.test/token");
+
+      const expected = expect.objectContaining({
+        oauth: {
+          enabled: true,
+          clientId: "pre-registered-client",
+          clientSecretCommand: command,
+          authServerUrl: "https://issuer.test",
+          tokenEndpoint: "https://issuer.test/token",
+        },
+      });
+      expect(mockConfigService.addRemoteServer).toHaveBeenCalledWith(expected);
+      expect(mockConfigService.updateRemoteServer).not.toHaveBeenCalled();
+      expect(mockAuthService.startOAuthFlow).toHaveBeenCalledWith(expected, undefined);
     });
 
     it("should run OAuth when a remote server test requires authentication", async () => {

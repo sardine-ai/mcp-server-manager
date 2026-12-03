@@ -16,6 +16,7 @@ export enum Step {
   ClientSecret = "clientSecret",
   Scopes = "scopes",
   AuthServer = "authServer",
+  TokenEndpoint = "tokenEndpoint",
   Testing = "testing",
   Authenticating = "authenticating",
   Done = "done",
@@ -34,6 +35,7 @@ export const STEP_LABELS: Record<Step, string> = {
   [Step.ClientSecret]: "OAuth Secret",
   [Step.Scopes]: "OAuth Scopes",
   [Step.AuthServer]: "Auth Server",
+  [Step.TokenEndpoint]: "OAuth Token Endpoint",
   [Step.Testing]: "Testing",
   [Step.Authenticating]: "Authenticating",
   [Step.Done]: "Done",
@@ -64,11 +66,14 @@ export interface ServerFormFields {
   env: string;
   url: string;
   token: string;
+  tokenCommand?: string[];
   oauthEnabled: boolean;
   clientId: string;
   clientSecret: string;
+  clientSecretCommand?: string[];
   scopes: string;
   authServerUrl: string;
+  tokenEndpoint: string;
 }
 
 const DEFAULT_SERVER_FORM_FIELDS: ServerFormFields = {
@@ -85,6 +90,7 @@ const DEFAULT_SERVER_FORM_FIELDS: ServerFormFields = {
   clientSecret: "",
   scopes: "",
   authServerUrl: "",
+  tokenEndpoint: "",
 };
 
 export function createServerFormFields(overrides?: Partial<ServerFormFields>): ServerFormFields {
@@ -108,27 +114,26 @@ export function resolveBearerToken(value: string): string | undefined {
 
 function buildOAuthConfig(
   fields: ServerFormFields,
-  includeDisabled = false
+  includeDisabled = false,
+  existing?: RemoteServer["oauth"]
 ): RemoteServer["oauth"] | undefined {
+  if (!fields.oauthEnabled) return includeDisabled ? { enabled: false } : undefined;
+
   const clientId = fields.clientId.trim();
   const clientSecret = fields.clientSecret.trim();
   const authServerUrl = fields.authServerUrl.trim();
   const scopes = getScopes(fields.scopes);
-  const hasDetails =
-    fields.oauthEnabled || clientId || clientSecret || scopes.length > 0 || authServerUrl;
-
-  if (!hasDetails && !includeDisabled) {
-    return undefined;
-  }
-
-  const oauth: RemoteServer["oauth"] = {
-    enabled: Boolean(hasDetails),
-  };
+  const oauth: RemoteServer["oauth"] = { enabled: true };
 
   if (clientId) {
     oauth.clientId = clientId;
   }
-  if (clientSecret) {
+  if (fields.clientSecretCommand) {
+    oauth.clientSecretCommand = fields.clientSecretCommand;
+    oauth.tokenEndpoint = fields.tokenEndpoint.trim();
+  } else if (clientSecret === REDACTED_PLACEHOLDER && existing?.clientSecret) {
+    oauth.clientSecret = existing.clientSecret;
+  } else if (clientSecret && clientSecret !== REDACTED_PLACEHOLDER) {
     oauth.clientSecret = clientSecret;
   }
   if (scopes.length > 0) {
@@ -227,6 +232,7 @@ export function prepareRemoteServer(
     url,
     type: fields.serverType,
     ...(bearerToken ? { bearerToken } : {}),
+    ...(fields.tokenCommand ? { bearerTokenCommand: fields.tokenCommand } : {}),
     ...(oauth ? { oauth } : {}),
   };
 
@@ -234,7 +240,8 @@ export function prepareRemoteServer(
 }
 
 export function prepareRemoteServerUpdates(
-  fields: ServerFormFields
+  fields: ServerFormFields,
+  existing?: RemoteServer
 ): Result<Partial<RemoteServer>> {
   const name = fields.name.trim();
   if (!name) {
@@ -263,7 +270,10 @@ export function prepareRemoteServerUpdates(
     updates.bearerToken = undefined;
   }
 
-  updates.oauth = buildOAuthConfig(fields, true);
+  if (fields.tokenCommand || existing?.bearerTokenCommand !== undefined) {
+    updates.bearerTokenCommand = fields.tokenCommand;
+  }
+  updates.oauth = buildOAuthConfig(fields, true, existing?.oauth);
 
   return { success: true, data: updates };
 }

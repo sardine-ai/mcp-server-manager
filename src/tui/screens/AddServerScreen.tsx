@@ -176,8 +176,9 @@ export function AddServerScreen({ onBack }: AddServerScreenProps): React.ReactEl
         const test = await testingService.testRemoteServer(prepared.data, true);
         if (test.requiresAuth) {
           setStep(Step.Authenticating);
-          await configService.updateRemoteServer(prepared.data.id, { oauth: { enabled: true } });
-          const updatedServer = { ...prepared.data, oauth: { enabled: true } };
+          const oauth = { ...prepared.data.oauth, enabled: true };
+          await configService.updateRemoteServer(prepared.data.id, { oauth });
+          const updatedServer = { ...prepared.data, oauth };
           const authService = getAuthService();
           const flow = await authService.startOAuthFlow(updatedServer, test.authRequirements);
 

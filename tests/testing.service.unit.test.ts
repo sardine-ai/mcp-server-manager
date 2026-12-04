@@ -1,7 +1,8 @@
-/* global ReadableStream, Response, TextEncoder */
+/* global Headers, Response */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EventEmitter } from "events";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { mockMcpFetch } from "./fixtures/mock-mcp-fetch.js";
 import type { LocalServer, RemoteServer, Server, ToolFilters } from "../src/types/index.js";
 
 const configMocks = vi.hoisted(() => ({
@@ -38,34 +39,9 @@ const envMocks = vi.hoisted(() => ({
   },
 }));
 
-const childProcessMocks = vi.hoisted(() => ({
-  spawn: vi.fn(),
+const stdioMocks = vi.hoisted(() => ({
+  StdioClientTransport: vi.fn(function () {}),
 }));
-
-const sdkMocks = vi.hoisted(() => {
-  const clientInstances: any[] = [];
-  const transportInstances: any[] = [];
-  const Client = vi.fn(function () {
-    const instance = {
-      connect: vi.fn(),
-      listTools: vi.fn(),
-      close: vi.fn(),
-    };
-    clientInstances.push(instance);
-    return instance;
-  });
-  const SSEClientTransport = vi.fn(function (url: URL, options: unknown) {
-    const instance = { url, options };
-    transportInstances.push(instance);
-    return instance;
-  });
-  return {
-    Client,
-    SSEClientTransport,
-    clientInstances,
-    transportInstances,
-  };
-});
 
 vi.mock("../src/services/config.service.js", () => ({
   getConfigService: (): typeof configMocks.service => configMocks.service,
@@ -79,16 +55,8 @@ vi.mock("../src/services/environment.service.js", () => ({
   getEnvironmentService: (): typeof envMocks.service => envMocks.service,
 }));
 
-vi.mock("child_process", () => ({
-  spawn: childProcessMocks.spawn,
-}));
-
-vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
-  Client: sdkMocks.Client,
-}));
-
-vi.mock("@modelcontextprotocol/sdk/client/sse.js", () => ({
-  SSEClientTransport: sdkMocks.SSEClientTransport,
+vi.mock("@modelcontextprotocol/sdk/client/stdio.js", () => ({
+  StdioClientTransport: stdioMocks.StdioClientTransport,
 }));
 
 import {
@@ -117,52 +85,9 @@ function remoteServer(overrides: Partial<RemoteServer> = {}): RemoteServer {
   };
 }
 
-function jsonResponse(
-  body: unknown,
-  init: { status?: number; headers?: Record<string, string> } = {}
-): Response {
-  return new Response(JSON.stringify(body), {
-    status: init.status ?? 200,
-    headers: {
-      "content-type": "application/json",
-      ...(init.headers ?? {}),
-    },
-  });
-}
-
-function sseResponse(chunks: string[], status = 200): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller): void {
-      for (const chunk of chunks) {
-        controller.enqueue(encoder.encode(chunk));
-      }
-      controller.close();
-    },
-  });
-
-  return new Response(stream, {
-    status,
-    headers: {
-      "content-type": "text/event-stream",
-    },
-  });
-}
-
-function createProcess(): EventEmitter & {
-  stdout: EventEmitter;
-  stdin: { write: ReturnType<typeof vi.fn> };
-  kill: ReturnType<typeof vi.fn>;
-} {
-  const process = new EventEmitter() as EventEmitter & {
-    stdout: EventEmitter;
-    stdin: { write: ReturnType<typeof vi.fn> };
-    kill: ReturnType<typeof vi.fn>;
-  };
-  process.stdout = new EventEmitter();
-  process.stdin = { write: vi.fn() };
-  process.kill = vi.fn();
-  return process;
+function mockLocalTools(tools = [{ name: "search", inputSchema: { type: "object" as const } }]) {
+  vi.spyOn(Client.prototype, "connect").mockResolvedValue();
+  vi.spyOn(Client.prototype, "listTools").mockResolvedValue({ tools });
 }
 
 function resetMocks(): void {
@@ -204,11 +129,7 @@ function resetMocks(): void {
   envMocks.service.shouldUseZsh.mockReturnValue(false);
   envMocks.service.expandHome.mockImplementation((command: string, _home?: string) => command);
 
-  childProcessMocks.spawn.mockReset();
-  sdkMocks.Client.mockClear();
-  sdkMocks.SSEClientTransport.mockClear();
-  sdkMocks.clientInstances.length = 0;
-  sdkMocks.transportInstances.length = 0;
+  stdioMocks.StdioClientTransport.mockClear();
 }
 
 describe("TestingService unit coverage", () => {
@@ -224,273 +145,154 @@ describe("TestingService unit coverage", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
     resetTestingService();
   });
 
-  it("stores tool annotations from discovered tools", async () => {
-    const process = createProcess();
-    childProcessMocks.spawn.mockReturnValue(process);
+  it("stores local tools, annotations, and token counts", async () => {
+    mockLocalTools([
+      { name: "search", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+      { name: "plain", inputSchema: { type: "object" } },
+    ]);
 
-    const resultPromise = service.testLocalServer(localServer());
-    process.stdout.emit(
-      "data",
-      Buffer.from(
-        `${JSON.stringify({
-          result: {
-            tools: [{ name: "search", annotations: { readOnlyHint: true } }, { name: "plain" }],
-          },
-        })}\n`
-      )
-    );
-
-    await resultPromise;
+    await expect(service.testLocalServer(localServer())).resolves.toEqual({
+      success: true,
+      toolCount: 2,
+    });
+    expect(stdioMocks.StdioClientTransport).toHaveBeenCalledWith({
+      command: "node",
+      args: ["server.js"],
+      env: expect.any(Object),
+      stderr: "ignore",
+    });
+    expect(configMocks.toolFilters.local.allTools).toEqual(["search", "plain"]);
+    expect(configMocks.toolFilters.local.toolsData.search.tokens).toBeGreaterThan(0);
     expect(configMocks.toolFilters.local.toolsData.search.annotations).toEqual({
       readOnlyHint: true,
     });
     expect(configMocks.toolFilters.local.toolsData.plain.annotations).toBeUndefined();
   });
 
-  it("tests a local server through direct spawn and records discovered tools", async () => {
-    const process = createProcess();
-    childProcessMocks.spawn.mockReturnValue(process);
+  it("uses zsh with literal arguments and the merged environment", async () => {
+    envMocks.service.shouldUseZsh.mockReturnValue(true);
+    mockLocalTools();
+    const args = ["--dir", "/Users/me/My Projects", "--pattern", "*.ts", "--note", "$(whoami)"];
 
-    const resultPromise = service.testLocalServer(localServer());
-    process.stdout.emit(
-      "data",
-      Buffer.from(
-        `${JSON.stringify({
-          result: {
-            tools: [{ name: "search", description: "Search docs" }],
-          },
-        })}\n`
-      )
+    await service.testLocalServer(
+      localServer({ command: "/usr/local/bin/start-server", args, env: { API_KEY: "secret" } })
     );
-
-    await expect(resultPromise).resolves.toEqual({ success: true, toolCount: 1 });
-    expect(childProcessMocks.spawn).toHaveBeenCalledWith("node", ["server.js"], {
-      env: expect.any(Object),
-      stdio: ["pipe", "pipe", "pipe"],
+    expect(stdioMocks.StdioClientTransport).toHaveBeenCalledWith({
+      command: "/bin/zsh",
+      args: ["-c", 'exec "$@"', "mcpsm", "/usr/local/bin/start-server", ...args],
+      env: expect.objectContaining({ API_KEY: "secret", PATH: process.env.PATH }),
+      stderr: "ignore",
     });
-    expect(configMocks.toolFilters.local.allTools).toEqual(["search"]);
-    expect(configMocks.toolFilters.local.toolsData.search.tokens).toBeGreaterThan(0);
   });
 
-  it("uses zsh for local shell-style commands when available", async () => {
-    envMocks.service.shouldUseZsh.mockReturnValue(true);
-    const process = createProcess();
-    childProcessMocks.spawn.mockReturnValue(process);
+  it.each([false, true])("expands commands using the HOME override (zsh: %s)", async (useZsh) => {
+    envMocks.service.shouldUseZsh.mockReturnValue(useZsh);
+    envMocks.service.expandHome.mockReturnValue("/srv/mcp/bin/server");
+    mockLocalTools();
 
-    const resultPromise = service.testLocalServer(
-      localServer({
-        command: "/usr/local/bin/start-server",
-        args: ["--stdio"],
-        env: { API_KEY: "secret" },
-      })
-    );
-    process.emit("close", 7);
-
-    await expect(resultPromise).resolves.toEqual({
-      success: false,
-      error: "Exited with code 7",
-      toolCount: 0,
-    });
-    expect(childProcessMocks.spawn).toHaveBeenCalledWith(
-      "/bin/zsh",
-      ["-c", 'exec "$@"', "mcpsm", "/usr/local/bin/start-server", "--stdio"],
-      {
-        env: expect.objectContaining({ API_KEY: "secret" }),
-        stdio: ["pipe", "pipe", "pipe"],
-      }
-    );
-  });
-
-  it("passes args with spaces and shell metacharacters literally", async () => {
-    envMocks.service.shouldUseZsh.mockReturnValue(true);
-    const process = createProcess();
-    childProcessMocks.spawn.mockReturnValue(process);
-
-    const resultPromise = service.testLocalServer(
-      localServer({
-        command: "/usr/local/bin/start-server",
-        args: ["--dir", "/Users/me/My Projects", "--pattern", "*.ts", "--note", "$(whoami)"],
-      })
-    );
-    process.emit("close", 1);
-
-    await resultPromise;
-    expect(childProcessMocks.spawn).toHaveBeenCalledWith(
-      "/bin/zsh",
-      [
-        "-c",
-        'exec "$@"',
-        "mcpsm",
-        "/usr/local/bin/start-server",
-        "--dir",
-        "/Users/me/My Projects",
-        "--pattern",
-        "*.ts",
-        "--note",
-        "$(whoami)",
-      ],
-      expect.any(Object)
-    );
-  });
-
-  it("expands a tilde command against the server's HOME override", async () => {
-    envMocks.service.shouldUseZsh.mockReturnValue(true);
-    const process = createProcess();
-    childProcessMocks.spawn.mockReturnValue(process);
-
-    const resultPromise = service.testLocalServer(
-      localServer({
-        command: "~/bin/server",
-        args: [],
-        env: { HOME: "/srv/mcp" },
-      })
-    );
-    process.emit("close", 1);
-
-    await resultPromise;
-    expect(envMocks.service.expandHome).toHaveBeenCalledWith("~/bin/server", "/srv/mcp");
-  });
-
-  it("expands a tilde command on the direct spawn path too", async () => {
-    envMocks.service.expandHome.mockImplementation((command: string, home?: string) =>
-      command === "~/bin/server" && home ? `${home}/bin/server` : command
-    );
-    const process = createProcess();
-    childProcessMocks.spawn.mockReturnValue(process);
-
-    const resultPromise = service.testLocalServer(
+    await service.testLocalServer(
       localServer({ command: "~/bin/server", args: [], env: { HOME: "/srv/mcp" } })
     );
-    process.emit("close", 1);
-
-    await resultPromise;
-    expect(childProcessMocks.spawn).toHaveBeenCalledWith(
-      "/srv/mcp/bin/server",
-      [],
-      expect.objectContaining({ env: expect.objectContaining({ HOME: "/srv/mcp" }) })
+    expect(envMocks.service.expandHome).toHaveBeenCalledWith("~/bin/server", "/srv/mcp");
+    expect(stdioMocks.StdioClientTransport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: useZsh ? "/bin/zsh" : "/srv/mcp/bin/server",
+        args: useZsh ? ["-c", 'exec "$@"', "mcpsm", "/srv/mcp/bin/server"] : [],
+      })
     );
   });
 
-  it("records spawn errors for local servers", async () => {
-    const process = createProcess();
-    childProcessMocks.spawn.mockReturnValue(process);
+  it("records local transport errors without discarding existing filters", async () => {
+    configMocks.toolFilters.local = { allTools: ["previous"], disabledTools: ["previous"] };
+    vi.spyOn(Client.prototype, "connect").mockRejectedValue(new Error("spawn failed"));
 
-    const resultPromise = service.testLocalServer(localServer());
-    process.emit("error", new Error("spawn failed"));
-
-    await expect(resultPromise).resolves.toEqual({
+    await expect(service.testLocalServer(localServer())).resolves.toEqual({
       success: false,
       error: "spawn failed",
       toolCount: 0,
     });
-    expect(configMocks.toolFilters.local.error).toBe("spawn failed");
+    expect(configMocks.toolFilters.local).toMatchObject({
+      allTools: ["previous"],
+      disabledTools: ["previous"],
+      error: "spawn failed",
+    });
   });
 
-  it("tests remote HTTP servers with auth headers, session IDs, and JSON tools", async () => {
-    const fetchMock = vi.fn();
+  it("tests remote HTTP servers with auth headers and session IDs", async () => {
+    const fetchMock = mockMcpFetch([{ name: "fetch", description: "Fetch URL" }]);
     globalThis.fetch = fetchMock;
     authMocks.service.getValidToken.mockResolvedValue("oauth-token");
-    fetchMock
-      .mockResolvedValueOnce(
-        jsonResponse(
-          { result: {} },
-          {
-            headers: {
-              "mcp-session-id": "session-1",
-            },
-          }
-        )
-      )
-      .mockResolvedValueOnce(
-        jsonResponse({
-          result: {
-            tools: [{ name: "fetch", description: "Fetch URL" }],
-          },
-        })
-      );
 
     const result = await service.testRemoteServer(
       remoteServer({
         oauth: { enabled: true },
-        headers: { "X-Custom": "value" },
+        headers: { "X-Custom": "value", Authorization: "Bearer custom-token" },
       })
     );
 
     expect(result).toEqual({ success: true, toolCount: 1 });
-    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "X-Custom": "value",
-      Authorization: "Bearer oauth-token",
-    });
-    expect(fetchMock.mock.calls[1][1].headers).toMatchObject({
-      "mcp-session-id": "session-1",
-    });
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(3);
+    for (const [, init] of posts) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe("Bearer oauth-token");
+      expect(headers.get("x-custom")).toBe("value");
+    }
+    expect(new Headers(posts[2][1]?.headers).get("mcp-session-id")).toBe("session-1");
     expect(configMocks.toolFilters["remote:remote"].allTools).toEqual(["fetch"]);
   });
 
   it("prefers static bearer tokens over OAuth tokens", async () => {
-    const fetchMock = vi.fn();
+    const fetchMock = mockMcpFetch();
     globalThis.fetch = fetchMock;
-    fetchMock.mockResolvedValueOnce(jsonResponse({ result: {} })).mockResolvedValueOnce(
-      jsonResponse({
-        result: {
-          tools: [],
-        },
-      })
-    );
-
     await service.testRemoteServer(
-      remoteServer({
-        bearerToken: "static-token",
-        oauth: { enabled: true },
-      })
+      remoteServer({ bearerToken: "static-token", oauth: { enabled: true } })
     );
-
     expect(authMocks.service.getValidToken).not.toHaveBeenCalled();
-    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer static-token");
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization")).toBe(
+      "Bearer static-token"
+    );
   });
 
-  it("handles remote HTTP error responses and missing tool lists", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse({}, { status: 503 }));
+  it.each([
+    ["initialize", 503],
+    ["tools/list", 502],
+  ])("reports HTTP errors from %s", async (method, status) => {
+    globalThis.fetch = mockMcpFetch([], (message) =>
+      message.method === method ? new Response("failure", { status }) : undefined
+    );
     await expect(service.testRemoteServer(remoteServer())).resolves.toEqual({
       success: false,
-      error: "HTTP 503",
+      error: `HTTP ${status}`,
       toolCount: 0,
     });
+  });
 
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ result: {} }))
-      .mockResolvedValueOnce(jsonResponse({ result: {} }, { status: 502 }));
-    await expect(service.testRemoteServer(remoteServer({ id: "remote-502" }))).resolves.toEqual({
-      success: false,
-      error: "HTTP 502",
-      toolCount: 0,
-    });
-
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ result: {} }))
-      .mockResolvedValueOnce(jsonResponse({ result: {} }));
-    await expect(service.testRemoteServer(remoteServer({ id: "remote-empty" }))).resolves.toEqual({
-      success: false,
-      error: "No tools in response",
-      toolCount: 0,
-    });
+  it("does not forward credentials to a cross-origin redirect", async () => {
+    const fetchMock = mockMcpFetch(
+      [],
+      () => new Response(null, { status: 307, headers: { location: "https://other.test/mcp" } })
+    );
+    globalThis.fetch = fetchMock;
+    const result = await service.testRemoteServer(remoteServer({ bearerToken: "static-token" }));
+    expect(result).toEqual({ success: false, error: "HTTP 307", toolCount: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("https://example.test/mcp");
   });
 
   it("handles unauthorized HTTP responses with and without callback-driven OAuth", async () => {
-    const unauthorized = new Response("unauthorized", {
-      status: 401,
-      headers: {
-        "WWW-Authenticate": 'Bearer resource_metadata="https://auth.test/meta"',
-      },
-    });
-    globalThis.fetch = vi.fn().mockResolvedValue(unauthorized);
+    globalThis.fetch = mockMcpFetch(
+      [],
+      () =>
+        new Response("unauthorized", {
+          status: 401,
+          headers: { "WWW-Authenticate": 'Bearer resource_metadata="https://auth.test/meta"' },
+        })
+    );
 
     await expect(service.testRemoteServer(remoteServer(), true)).resolves.toEqual({
       success: false,
@@ -498,13 +300,15 @@ describe("TestingService unit coverage", () => {
       toolCount: 0,
       requiresAuth: true,
     });
-
     await expect(service.testRemoteServer(remoteServer())).resolves.toMatchObject({
       success: false,
       error: "Authentication required",
       toolCount: 0,
       requiresAuth: true,
     });
+    expect(authMocks.service.parseWWWAuthenticate).toHaveBeenCalledWith(
+      'Bearer resource_metadata="https://auth.test/meta"'
+    );
 
     service.setAuthCallback(async (server, authUrl, onComplete) => {
       expect(server.id).toBe("remote-oauth");
@@ -513,7 +317,6 @@ describe("TestingService unit coverage", () => {
       await onComplete();
       return true;
     });
-
     await expect(
       service.testRemoteServer(remoteServer({ id: "remote-oauth", oauth: { enabled: true } }))
     ).resolves.toMatchObject({
@@ -526,56 +329,164 @@ describe("TestingService unit coverage", () => {
     expect(service.hasAuthInProgress("remote-oauth")).toBe(false);
   });
 
-  it("parses streamable HTTP SSE responses and reports malformed streams", async () => {
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ result: {} }))
-      .mockResolvedValueOnce(
-        sseResponse([
-          "event: message\n",
-          "data: not-json\n\n",
-          'data: {"result":{"tools":[{"name":"stream"}]}}\n\n',
-        ])
-      );
+  it("uses the POST challenge, not an unrelated GET challenge", async () => {
+    const postFetch = mockMcpFetch([], (message) => {
+      if (message.method !== "tools/list") return undefined;
+      return new Response("unauthorized", {
+        status: 401,
+        headers: { "WWW-Authenticate": 'Bearer resource_metadata="https://auth.test/post"' },
+      });
+    });
+    globalThis.fetch = vi.fn((url, init) => {
+      if (init?.method === "GET") {
+        return Promise.resolve(
+          new Response("unauthorized", {
+            status: 401,
+            headers: { "WWW-Authenticate": 'Bearer resource_metadata="https://auth.test/get"' },
+          })
+        );
+      }
+      return postFetch(url, init);
+    });
 
-    await expect(service.testRemoteServer(remoteServer({ id: "remote-sse" }))).resolves.toEqual({
+    const result = await service.testRemoteServer(remoteServer());
+    expect(result).toMatchObject({ success: false, requiresAuth: true });
+    expect(authMocks.service.parseWWWAuthenticate).toHaveBeenCalledWith(
+      'Bearer resource_metadata="https://auth.test/post"'
+    );
+  });
+
+  it("reports errors from the auth callback", async () => {
+    globalThis.fetch = mockMcpFetch([], () => new Response("unauthorized", { status: 401 }));
+    service.setAuthCallback(async () => {
+      throw new Error("callback failed");
+    });
+    await expect(
+      service.testRemoteServer(remoteServer({ oauth: { enabled: true } }))
+    ).resolves.toEqual({ success: false, error: "callback failed", toolCount: 0 });
+  });
+
+  it("does not start a request or change its result after the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveToken: (token: string) => void = () => {};
+      authMocks.service.getValidToken.mockReturnValue(
+        new Promise<string>((resolve) => (resolveToken = resolve))
+      );
+      const fetchMock = mockMcpFetch();
+      globalThis.fetch = fetchMock;
+      const result = service.testRemoteServer(remoteServer({ oauth: { enabled: true } }));
+      await vi.advanceTimersByTimeAsync(8000);
+      await expect(result).resolves.toEqual({ success: false, error: "Timeout", toolCount: 0 });
+      resolveToken("late-token");
+      await vi.runAllTicks();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(configMocks.service.setServerToolFilter).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends existing credentials even when interactive auth is skipped", async () => {
+    const fetchMock = mockMcpFetch([], () => new Response("unauthorized", { status: 401 }));
+    globalThis.fetch = fetchMock;
+    const callback = vi.fn();
+    service.setAuthCallback(callback);
+    const result = await service.testRemoteServer(
+      remoteServer({ bearerToken: "static-token" }),
+      true
+    );
+    expect(result).toMatchObject({ success: false, requiresAuth: true });
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization")).toBe(
+      "Bearer static-token"
+    );
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it("rejects tools that do not meet the MCP schema", async () => {
+    globalThis.fetch = mockMcpFetch([], (message) => {
+      if (message.method !== "tools/list") return undefined;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { tools: [{ name: "invalid" }] },
+        }),
+        { headers: { "content-type": "application/json" } }
+      );
+    });
+    const result = await service.testRemoteServer(remoteServer());
+    expect(result.success).toBe(false);
+    expect(configMocks.toolFilters["remote:remote"].allTools).toEqual([]);
+  });
+
+  it("uses one deadline for initialization and tool discovery", async () => {
+    vi.useFakeTimers();
+    try {
+      const responses = mockMcpFetch([{ name: "late" }]);
+      globalThis.fetch = vi.fn(async (url, init) => {
+        if (init?.method === "POST") {
+          const message = JSON.parse(String(init.body));
+          if (message.method === "initialize" || message.method === "tools/list") {
+            await new Promise((resolve) => setTimeout(resolve, 6000));
+          }
+        }
+        return responses(url, init);
+      });
+      const result = service.testRemoteServer(remoteServer());
+      await vi.advanceTimersByTimeAsync(8000);
+      await expect(result).resolves.toEqual({ success: false, error: "Timeout", toolCount: 0 });
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(configMocks.service.setServerToolFilter).toHaveBeenCalledTimes(1);
+      expect(configMocks.toolFilters["remote:remote"].error).toBe("Timeout");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("parses streamable HTTP SSE responses", async () => {
+    globalThis.fetch = mockMcpFetch([], (message) => {
+      if (message.method !== "tools/list") return undefined;
+      const data = JSON.stringify({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: { tools: [{ name: "stream", inputSchema: { type: "object" } }] },
+      });
+      return new Response(`data: not-json\n\nevent: message\ndata: ${data}\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    await expect(service.testRemoteServer(remoteServer())).resolves.toEqual({
       success: true,
       toolCount: 1,
     });
-    expect(configMocks.toolFilters["remote:remote-sse"].allTools).toEqual(["stream"]);
-
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ result: {} }))
-      .mockResolvedValueOnce(
-        new Response(null, { headers: { "content-type": "text/event-stream" } })
-      );
-    await expect(
-      service.testRemoteServer(remoteServer({ id: "remote-sse-empty-body" }))
-    ).resolves.toEqual({
-      success: false,
-      error: "No response body for SSE",
-      toolCount: 0,
-    });
-
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ result: {} }))
-      .mockResolvedValueOnce(sseResponse(["data: [DONE]\n\n"]));
-    await expect(
-      service.testRemoteServer(remoteServer({ id: "remote-sse-no-json" }))
-    ).resolves.toEqual({
-      success: false,
-      error: "No JSON data in SSE response",
-      toolCount: 0,
-    });
+    expect(configMocks.toolFilters["remote:remote"].allTools).toEqual(["stream"]);
   });
+
+  it.each([null, "data: [DONE]\n\n"])(
+    "times out when an SSE response has no result",
+    async (body) => {
+      vi.useFakeTimers();
+      try {
+        globalThis.fetch = mockMcpFetch([], (message) => {
+          if (message.method !== "tools/list") return undefined;
+          return new Response(body, { headers: { "content-type": "text/event-stream" } });
+        });
+        const result = service.testRemoteServer(remoteServer());
+        await vi.advanceTimersByTimeAsync(8000);
+        await expect(result).resolves.toEqual({ success: false, error: "Timeout", toolCount: 0 });
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it("normalizes fetch aborts into timeout errors", async () => {
     const abortError = new Error("aborted");
     abortError.name = "AbortError";
     globalThis.fetch = vi.fn().mockRejectedValue(abortError);
-
     await expect(service.testRemoteServer(remoteServer())).resolves.toEqual({
       success: false,
       error: "Timeout",
@@ -584,84 +495,37 @@ describe("TestingService unit coverage", () => {
   });
 
   it("tests SSE servers through the MCP SDK transport", async () => {
-    const server = remoteServer({ type: "sse", url: "https://example.test/sse" });
-    sdkMocks.Client.mockImplementationOnce(function () {
-      const instance = {
-        connect: vi.fn(),
-        listTools: vi.fn().mockResolvedValue({ tools: [{ name: "events" }] }),
-        close: vi.fn(),
-      };
-      sdkMocks.clientInstances.push(instance);
-      return instance;
+    vi.spyOn(Client.prototype, "connect").mockResolvedValue();
+    vi.spyOn(Client.prototype, "listTools").mockResolvedValue({
+      tools: [{ name: "events", inputSchema: { type: "object" } }],
     });
-
-    await expect(service.testRemoteServer(server)).resolves.toEqual({
+    await expect(service.testRemoteServer(remoteServer({ type: "sse" }))).resolves.toEqual({
       success: true,
       toolCount: 1,
-    });
-    expect(sdkMocks.SSEClientTransport).toHaveBeenCalledWith(new URL("https://example.test/sse"), {
-      requestInit: {
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-        },
-      },
     });
     expect(configMocks.toolFilters["remote:remote"].allTools).toEqual(["events"]);
   });
 
-  it("handles SSE SDK authentication and timeout failures", async () => {
-    sdkMocks.Client.mockImplementationOnce(function () {
-      const instance = {
-        connect: vi.fn().mockRejectedValue(new Error("401 Unauthorized")),
-        listTools: vi.fn(),
-        close: vi.fn(),
-      };
-      sdkMocks.clientInstances.push(instance);
-      return instance;
-    });
-
-    await expect(
-      service.testRemoteServer(remoteServer({ id: "sse-auth", type: "sse" }), true)
-    ).resolves.toEqual({
+  it.each([
+    ["401 Unauthorized", "HTTP 401 - Authentication required", true],
+    ["Timeout", "Timeout", false],
+  ])("handles SSE SDK error %s", async (message, error, requiresAuth) => {
+    vi.spyOn(Client.prototype, "connect").mockRejectedValue(new Error(message));
+    await expect(service.testRemoteServer(remoteServer({ type: "sse" }), true)).resolves.toEqual({
       success: false,
-      error: "HTTP 401 - Authentication required",
+      error,
       toolCount: 0,
-      requiresAuth: true,
-    });
-
-    sdkMocks.Client.mockImplementationOnce(function () {
-      const instance = {
-        connect: vi.fn().mockRejectedValue(new Error("Timeout")),
-        listTools: vi.fn(),
-        close: vi.fn(),
-      };
-      sdkMocks.clientInstances.push(instance);
-      return instance;
-    });
-
-    await expect(
-      service.testRemoteServer(remoteServer({ id: "sse-timeout", type: "sse" }))
-    ).resolves.toEqual({
-      success: false,
-      error: "Timeout",
-      toolCount: 0,
+      ...(requiresAuth && { requiresAuth: true }),
     });
   });
 
   it("auto-enables OAuth, completes auth, and retests in testAndAuthenticate", async () => {
-    const fetchMock = vi.fn();
-    globalThis.fetch = fetchMock;
-    fetchMock
-      .mockResolvedValueOnce(new Response("unauthorized", { status: 401 }))
-      .mockResolvedValueOnce(jsonResponse({ result: {} }))
-      .mockResolvedValueOnce(
-        jsonResponse({
-          result: {
-            tools: [{ name: "after-auth" }],
-          },
-        })
-      );
+    let unauthorized = true;
+    globalThis.fetch = mockMcpFetch([{ name: "after-auth" }], () => {
+      if (!unauthorized) return undefined;
+      unauthorized = false;
+      return new Response("unauthorized", { status: 401 });
+    });
     const onAuthUrl = vi.fn();
     const server = remoteServer({ oauth: undefined });
 
@@ -678,7 +542,7 @@ describe("TestingService unit coverage", () => {
   });
 
   it("reports failed and unsupported OAuth flows in testAndAuthenticate", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response("unauthorized", { status: 401 }));
+    globalThis.fetch = mockMcpFetch([], () => new Response("unauthorized", { status: 401 }));
     authMocks.service.startOAuthFlow.mockResolvedValueOnce(null);
 
     await expect(service.testAndAuthenticate(remoteServer(), vi.fn())).resolves.toEqual({

@@ -5,6 +5,7 @@
 import { Command } from "commander";
 import { colors, c } from "../../shared/colors.js";
 import { outputJson } from "../../shared/formatters.js";
+import { confirmAction } from "../../shared/prompts.js";
 import { getProfileService } from "../../services/profile.service.js";
 
 /** Register profile commands */
@@ -67,13 +68,7 @@ export function registerProfileCommands(program: Command): void {
     .description("Delete a profile")
     .option("-y, --yes", "Confirm deletion (required for non-interactive mode)")
     .action(async (name: string, options) => {
-      const isInteractive = process.stdin.isTTY;
-      if (!options.yes && !isInteractive) {
-        console.log(`${c.cross} Confirmation required in non-interactive mode`);
-        console.log(`${colors.gray}Please run with --yes or -y to confirm deletion${colors.reset}`);
-        console.log(`${colors.gray}Example: mcpsm profile delete ${name} --yes${colors.reset}`);
-        process.exit(1);
-      }
+      if (!(await confirmAction(`Delete profile '${name}'?`, options.yes))) return;
 
       const profileService = getProfileService();
       const result = profileService.delete(name);

@@ -24,10 +24,6 @@ type ZedConfig = ClientMcpConfig & {
   context_servers?: Record<string, ZedContextServer>;
 };
 
-function getGatewayId(profileId?: string): string {
-  return profileId ? `mcpsm-${profileId}` : "mcpsm";
-}
-
 export class ZedStrategy extends BaseClientStrategy {
   readonly metadata: ClientMetadata = {
     id: "zed",
@@ -119,7 +115,7 @@ export class ZedStrategy extends BaseClientStrategy {
   hasGateway(config: ClientMcpConfig | null, profileId?: string): boolean {
     if (!config) return false;
 
-    const gatewayId = getGatewayId(profileId);
+    const gatewayId = this.getGatewayKey(profileId);
     const contextServers = (config as ZedConfig).context_servers;
     const gateway = contextServers?.[gatewayId];
     if (!gateway) return false;
@@ -134,7 +130,7 @@ export class ZedStrategy extends BaseClientStrategy {
   addGateway(config: ClientMcpConfig, port: number, profileId?: string): ClientMcpConfig {
     const zedConfig = config as ZedConfig;
     const contextServers = zedConfig.context_servers ?? {};
-    const gatewayId = getGatewayId(profileId);
+    const gatewayId = this.getGatewayKey(profileId);
     const gatewayConfig: ZedContextServer = {
       ...contextServers[gatewayId],
       ...this.buildGatewayConfig(port, profileId),
@@ -153,7 +149,7 @@ export class ZedStrategy extends BaseClientStrategy {
 
   removeGateway(config: ClientMcpConfig, profileId?: string): ClientMcpConfig {
     const zedConfig = config as ZedConfig;
-    const gatewayId = getGatewayId(profileId);
+    const gatewayId = this.getGatewayKey(profileId);
 
     if (!zedConfig.context_servers?.[gatewayId]) {
       return config;

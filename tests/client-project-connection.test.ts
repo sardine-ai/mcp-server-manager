@@ -79,6 +79,20 @@ describe("Project client connections", () => {
     }
   );
 
+  it.each(["cursor", "windsurf"] satisfies ClientId[])(
+    "uses the effective global config path for %s",
+    (id) => {
+      const strategy = getClientStrategy(id);
+      if (!strategy) throw new Error("Unknown client");
+      const platform = process.platform;
+      if (platform !== "darwin" && platform !== "linux" && platform !== "win32") return;
+      const effectivePath = strategy.getEffectiveConfigPath(platform);
+
+      expect(effectivePath).not.toBe(strategy.getPrimaryConfigPath(platform));
+      expect(new ClientService().getClientConfigPath(id)).toBe(effectivePath);
+    }
+  );
+
   it("preserves JSONC settings and other servers in an existing OpenCode file", () => {
     const configPath = path.join(project, "opencode.jsonc");
     fs.writeFileSync(
@@ -139,6 +153,36 @@ describe("Project client connections", () => {
     expect(service.connectClient("claude-code").success).toBe(false);
     expect(service.disconnectClient("claude-code").success).toBe(false);
     expect(fs.readFileSync(configPath, "utf8")).toBe("{invalid}");
+  });
+
+  it.each([
+    ["claude-code", ".mcp.json"],
+    ["zed", ".zed/settings.json"],
+    ["opencode", "opencode.jsonc"],
+  ] satisfies [ClientId, string][])(
+    "does not overwrite malformed JSONC for %s",
+    (id, relativePath) => {
+      const configPath = path.join(project, relativePath);
+      const original = '{"valid": true, "broken": }';
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      fs.writeFileSync(configPath, original);
+      expect(service.connectClient(id).success).toBe(false);
+      expect(service.disconnectClient(id).success).toBe(false);
+      expect(fs.readFileSync(configPath, "utf8")).toBe(original);
+    }
+  );
+
+  it("keeps global JSON configs strict and does not overwrite JSONC", () => {
+    const globalService = new ClientService();
+    const configPath = globalService.getClientConfigPath("vscode");
+    if (!configPath) throw new Error("Missing global path");
+    const original = '{ // comment\n "servers": {} }';
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, original);
+
+    expect(globalService.connectClient("vscode").success).toBe(false);
+    expect(globalService.disconnectClient("vscode").success).toBe(false);
+    expect(fs.readFileSync(configPath, "utf8")).toBe(original);
   });
 
   it("excludes clients without project support and rejects connecting them", () => {

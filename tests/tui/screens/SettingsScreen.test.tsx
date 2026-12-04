@@ -167,6 +167,25 @@ describe("SettingsScreen", () => {
       expect(mockSettingsService.reset).not.toHaveBeenCalled();
     });
 
+    it("does not reset settings when the port change fails", async () => {
+      changeGatewayPort.mockResolvedValueOnce({ success: false, error: "Port unavailable", warnings: [] });
+      const { stdin, lastFrame } = render(<SettingsScreen onBack={mockOnBack} />);
+      stdin.write("r");
+      await waitForStateUpdate();
+      stdin.write("y");
+      await vi.waitFor(() => expect(lastFrame()).toContain("Port unavailable"));
+      expect(mockSettingsService.reset).not.toHaveBeenCalled();
+    });
+
+    it("reports a partial reset when saving the port succeeds", async () => {
+      mockSettingsService.reset.mockImplementationOnce(() => { throw new Error("reset failed"); });
+      const { stdin, lastFrame } = render(<SettingsScreen onBack={mockOnBack} />);
+      stdin.write("r");
+      await waitForStateUpdate();
+      stdin.write("y");
+      await vi.waitFor(() => expect(lastFrame()).toContain("Port saved, but settings could not be reset: reset failed"));
+    });
+
     it("should reset settings when confirmed with Y", async () => {
       const { stdin, lastFrame } = render(<SettingsScreen onBack={mockOnBack} />);
 
@@ -224,6 +243,20 @@ describe("SettingsScreen", () => {
 
       expect(changeGatewayPort).toHaveBeenCalledWith(8850);
       expect(mockClientService.disconnectClient).not.toHaveBeenCalled();
+    });
+
+    it("blocks input while a port change is pending", async () => {
+      let finish!: (result: { success: boolean; warnings: string[] }) => void;
+      changeGatewayPort.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+      const { stdin, lastFrame } = render(<SettingsScreen onBack={mockOnBack} initialKey="port" />);
+      stdin.write(KEYS.ENTER);
+      await waitForStateUpdate();
+      stdin.write(KEYS.ENTER);
+      await vi.waitFor(() => expect(lastFrame()).toContain("Updating settings"));
+      stdin.write("q");
+      expect(mockOnBack).not.toHaveBeenCalled();
+      finish({ success: true, warnings: [] });
+      await vi.waitFor(() => expect(lastFrame()).toContain("Setting 'port' updated"));
     });
 
     it("keeps partial port-update warnings visible", async () => {

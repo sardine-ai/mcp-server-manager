@@ -36,6 +36,7 @@ describe("CLI tools enable/disable share one filter state", () => {
           allTools: ["read", "delete"],
           enabled: ["read", "delete"],
           disabledTools: [],
+          totalTokens: 20,
           toolsData: {
             read: { tokens: 10, annotations: { readOnlyHint: true } },
             delete: { tokens: 10, annotations: { destructiveHint: true } },
@@ -161,5 +162,54 @@ describe("CLI tools enable/disable share one filter state", () => {
     expect(output.servers).toEqual([
       expect.objectContaining({ id: "demo", toolCount: 2, enabledCount: 1 }),
     ]);
+  });
+
+  it("retains aggregate-only token data in the tokens command", () => {
+    const filters = JSON.parse(fs.readFileSync(filtersPath, "utf8"));
+    delete filters.demo.toolsData;
+    filters.demo.disabledTools = ["delete"];
+    fs.writeFileSync(filtersPath, JSON.stringify(filters));
+
+    const output = JSON.parse(run("tokens --detailed --json"));
+    expect(output.grandTotal).toBe(20);
+    expect(output.servers[0]).toMatchObject({ id: "demo", totalTokens: 20 });
+    expect(output.servers[0].tools).toBeUndefined();
+  });
+
+  it("uses enabled token totals across listings and keeps disabled tool details", () => {
+    const configPath = path.join(testConfigDir, "config.json");
+    const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    config.remoteServers.push({
+      id: "remote",
+      name: "remote",
+      type: "http",
+      url: "https://example.test/mcp",
+    });
+    fs.writeFileSync(configPath, JSON.stringify(config));
+    const filters = JSON.parse(fs.readFileSync(filtersPath, "utf8"));
+    filters["remote:remote"] = {
+      allTools: ["one", "two"],
+      disabledTools: ["two"],
+      toolsData: { one: { tokens: 4 }, two: { tokens: 6 } },
+      totalTokens: 10,
+    };
+    fs.writeFileSync(filtersPath, JSON.stringify(filters));
+    run("tools disable demo delete");
+
+    const list = JSON.parse(run("list --json"));
+    expect(list.servers[0].tokens).toBe(10);
+    expect(list.remoteServers[0].tokens).toBe(4);
+    const summary = JSON.parse(run("tools list --json"));
+    expect(summary.servers.map((server: { totalTokens: number }) => server.totalTokens)).toEqual([
+      10, 4,
+    ]);
+    expect(JSON.parse(run("tools list demo --all --json")).totalTokens).toBe(10);
+    const tokens = JSON.parse(run("tokens --detailed --json"));
+    expect(tokens.grandTotal).toBe(14);
+    expect(tokens.servers[0].tools).toEqual([
+      { name: "read", tokens: 10, enabled: true },
+      { name: "delete", tokens: 10, enabled: false },
+    ]);
+    expect(stripAnsi(run("tokens --detailed"))).toContain("delete: 10 (disabled)");
   });
 });

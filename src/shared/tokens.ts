@@ -1,4 +1,4 @@
-import type { ServerToolFilter } from "../../types/index.js";
+import type { ServerToolFilter } from "../types/index.js";
 
 /** Sum enabled tool tokens for a server (returns null if unknown) */
 export function getEnabledTokenTotal(filter?: ServerToolFilter | null): number | null {

@@ -5,6 +5,7 @@
 import { Command } from "commander";
 import { colors, c } from "../../shared/colors.js";
 import { formatTokens, outputJson } from "../../shared/formatters.js";
+import { getEnabledTokenTotal } from "../../shared/tokens.js";
 import { getToolBadges, getToolKind, getToolNamesByKind } from "../../shared/toolAnnotations.js";
 import type { ServerToolFilter } from "../../types/index.js";
 import { getConfigService } from "../../services/config.service.js";
@@ -72,7 +73,7 @@ export function registerToolsCommands(program: Command): void {
               kind: getToolKind(filter.toolsData?.[name]?.annotations),
               annotations: filter.toolsData?.[name]?.annotations,
             })),
-            totalTokens: filter.totalTokens || 0,
+            totalTokens: getEnabledTokenTotal(filter) ?? 0,
           });
           return;
         }
@@ -102,9 +103,10 @@ export function registerToolsCommands(program: Command): void {
         console.log(
           `\n${colors.gray}${enabledCount}/${filter.allTools.length} tools enabled${colors.reset}`
         );
-        if (filter.totalTokens) {
+        const enabledTokens = getEnabledTokenTotal(filter);
+        if (enabledTokens !== null) {
           console.log(
-            `${colors.gray}Total tokens: ${formatTokens(filter.totalTokens)}${colors.reset}`
+            `${colors.gray}Enabled tokens: ${formatTokens(enabledTokens)}${colors.reset}`
           );
         }
         return;
@@ -123,7 +125,7 @@ export function registerToolsCommands(program: Command): void {
               type: "stdio",
               toolCount: toolFilters[s.id]?.allTools?.length || 0,
               enabledCount: configService.getEnabledTools(s.id).length,
-              totalTokens: toolFilters[s.id]?.totalTokens || 0,
+              totalTokens: getEnabledTokenTotal(toolFilters[s.id]) ?? 0,
             })),
             ...remoteServers.map((s) => ({
               name: s.name,
@@ -131,7 +133,7 @@ export function registerToolsCommands(program: Command): void {
               type: s.type,
               toolCount: toolFilters[`remote:${s.id}`]?.allTools?.length || 0,
               enabledCount: configService.getEnabledTools(`remote:${s.id}`).length,
-              totalTokens: toolFilters[`remote:${s.id}`]?.totalTokens || 0,
+              totalTokens: getEnabledTokenTotal(toolFilters[`remote:${s.id}`]) ?? 0,
             })),
           ],
         });
@@ -151,9 +153,11 @@ export function registerToolsCommands(program: Command): void {
           const filter = toolFilters[server.id];
           const toolCount = filter?.allTools?.length || 0;
           const enabledCount = configService.getEnabledTools(server.id).length;
-          const tokens = filter?.totalTokens
-            ? ` · ${colors.magenta}${formatTokens(filter.totalTokens)}${colors.reset}`
-            : "";
+          const enabledTokens = getEnabledTokenTotal(filter);
+          const tokens =
+            enabledTokens !== null
+              ? ` · ${colors.magenta}${formatTokens(enabledTokens)}${colors.reset}`
+              : "";
           const status =
             toolCount === 0
               ? `${colors.yellow}not discovered${colors.reset}`
@@ -170,9 +174,11 @@ export function registerToolsCommands(program: Command): void {
           const filter = toolFilters[`remote:${server.id}`];
           const toolCount = filter?.allTools?.length || 0;
           const enabledCount = configService.getEnabledTools(`remote:${server.id}`).length;
-          const tokens = filter?.totalTokens
-            ? ` · ${colors.magenta}${formatTokens(filter.totalTokens)}${colors.reset}`
-            : "";
+          const enabledTokens = getEnabledTokenTotal(filter);
+          const tokens =
+            enabledTokens !== null
+              ? ` · ${colors.magenta}${formatTokens(enabledTokens)}${colors.reset}`
+              : "";
           const status =
             toolCount === 0
               ? `${colors.yellow}not discovered${colors.reset}`

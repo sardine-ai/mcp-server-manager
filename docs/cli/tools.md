@@ -4,7 +4,7 @@ Commands for managing MCP tools per server.
 
 ## tools
 
-List all servers with tool counts.
+List all servers with tool counts. Token totals include enabled tools only when per-tool data is available. Older aggregate-only data is shown as stored.
 
 ```bash
 mcpsm tools [options]

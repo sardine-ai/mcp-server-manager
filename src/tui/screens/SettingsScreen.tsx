@@ -3,6 +3,7 @@
  */
 
 import React, { useState, useCallback } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Box, Text, useInput } from "ink";
 import TextInput from "ink-text-input";
 import { spawnSync } from "child_process";
@@ -14,7 +15,7 @@ import { getConfigService } from "../../services/config.service.js";
 import type { Settings } from "../../types/index.js";
 import { useTheme } from "../theme/index.js";
 
-type View = "list" | "edit" | "confirmReset" | "saving";
+type View = "list" | "edit" | "confirmReset";
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -35,6 +36,14 @@ export function SettingsScreen({ onBack, initialKey }: SettingsScreenProps): Rea
   const { theme } = useTheme();
   const settingsService = getSettingsService();
   const configService = getConfigService();
+  const queryClient = useQueryClient();
+  const { mutateAsync: updatePort, isPending: isUpdatingPort } = useMutation({
+    mutationFn: (port: number) => changeGatewayPort(port),
+    retry: false,
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["daemon-status"] });
+    },
+  });
 
   const allKeys = settingsService.getKeys();
   const initialIndex = initialKey ? Math.max(0, allKeys.indexOf(initialKey)) : 0;
@@ -71,18 +80,26 @@ export function SettingsScreen({ onBack, initialKey }: SettingsScreenProps): Rea
 
       // An empty allowlist is valid: it blocks every browser origin
       if (value.trim() || key === "allowedOrigins") {
-        setState((prev) => ({ ...prev, view: "saving" }));
-        const result = key === "port"
-          ? await changeGatewayPort(Number(value.trim()))
-          : settingsService.set(key, value.trim());
-        if (result.success) {
-          if ("warnings" in result && Array.isArray(result.warnings) && result.warnings.length > 0) {
-            setState((prev) => ({ ...prev, message: result.warnings.join("; "), messageType: "info" }));
+        try {
+          const result =
+            key === "port"
+              ? await updatePort(Number(value.trim()))
+              : settingsService.set(key, value.trim());
+          if (result.success) {
+            if ("warnings" in result && Array.isArray(result.warnings) && result.warnings.length > 0) {
+              setState((prev) => ({
+                ...prev,
+                message: result.warnings.join("; "),
+                messageType: "info",
+              }));
+            } else {
+              showMessage(`Setting '${key}' updated`, "success");
+            }
           } else {
-            showMessage(`Setting '${key}' updated`, "success");
+            showMessage(result.error || "Failed to update setting", "error");
           }
-        } else {
-          showMessage(result.error || "Failed to update setting", "error");
+        } catch (error) {
+          showMessage(error instanceof Error ? error.message : "Failed to update setting", "error");
         }
       }
 
@@ -93,43 +110,56 @@ export function SettingsScreen({ onBack, initialKey }: SettingsScreenProps): Rea
         editValue: "",
       }));
     },
-    [state.keys, state.currentIndex, settingsService, showMessage]
+    [state.keys, state.currentIndex, settingsService, showMessage, updatePort]
   );
 
   // Handle reset all
   const handleResetAll = useCallback(
     async (confirm: boolean) => {
-      if (confirm) {
-        setState((prev) => ({ ...prev, view: "saving" }));
-        const result = await changeGatewayPort(Number(settingsService.getInfo().port.default));
+      if (!confirm) {
+        setState((prev) => ({ ...prev, view: "list" }));
+        return;
+      }
+
+      try {
+        const result = await updatePort(Number(settingsService.getInfo().port.default));
         if (result.success) {
           try {
             settingsService.reset();
           } catch (error) {
-            result.warnings.push(`Port saved, but settings could not be reset: ${error instanceof Error ? error.message : String(error)}`);
+            result.warnings.push(
+              `Port saved, but settings could not be reset: ${error instanceof Error ? error.message : String(error)}`
+            );
           }
         }
         if (result.warnings.length > 0) {
-          setState((prev) => ({ ...prev, message: result.warnings.join("; "), messageType: "info" }));
+          setState((prev) => ({
+            ...prev,
+            message: result.warnings.join("; "),
+            messageType: "info",
+          }));
         } else {
-          showMessage(result.success ? "Settings reset to defaults" : result.error || "Failed to reset settings", result.success ? "success" : "error");
+          showMessage(
+            result.success ? "Settings reset to defaults" : result.error || "Failed to reset settings",
+            result.success ? "success" : "error"
+          );
         }
-        setState((prev) => ({
-          ...prev,
-          settings: settingsService.getAll(),
-          view: "list",
-        }));
-      } else {
-        setState((prev) => ({ ...prev, view: "list" }));
+      } catch (error) {
+        showMessage(error instanceof Error ? error.message : "Failed to reset settings", "error");
       }
+      setState((prev) => ({
+        ...prev,
+        settings: settingsService.getAll(),
+        view: "list",
+      }));
     },
-    [settingsService, showMessage]
+    [settingsService, showMessage, updatePort]
   );
 
   // Handle keyboard input
   useInput((input, key) => {
     const { keys, currentIndex, view, settings } = state;
-    if (view === "saving") return;
+    if (isUpdatingPort) return;
 
     // Handle confirm reset view
     if (view === "confirmReset") {
@@ -255,7 +285,7 @@ export function SettingsScreen({ onBack, initialKey }: SettingsScreenProps): Rea
     showSystem: false,
   });
 
-  if (view === "saving") {
+  if (isUpdatingPort) {
     return <ScreenLayout title="Settings" menuSections={settingsMenuSections}><Text>Updating settings...</Text></ScreenLayout>;
   }
 

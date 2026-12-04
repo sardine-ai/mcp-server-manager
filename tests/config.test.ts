@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "fs";
 import path from "path";
 import os from "os";
@@ -73,6 +73,48 @@ describe("ConfigService", () => {
 
       expect(fileMode(testConfigDir)).toBe(0o700);
       expect(fileMode(configPath)).toBe(0o600);
+    });
+
+    it.each(['{"token":"secret-value",', "null", "[]"])(
+      "leaves invalid existing config unchanged: %s",
+      (contents) => {
+        const configPath = path.join(testConfigDir, "config.json");
+        fs.writeFileSync(configPath, contents);
+
+        expect(() => new ConfigService(testConfigDir)).toThrow(`Could not load ${configPath}`);
+        expect(() => new ConfigService(testConfigDir)).not.toThrow("secret-value");
+        expect(fs.readFileSync(configPath, "utf8")).toBe(contents);
+      }
+    );
+
+    it("does not overwrite a config that cannot be read", () => {
+      const configPath = path.join(testConfigDir, "config.json");
+      const contents = '{"servers":[]}';
+      fs.writeFileSync(configPath, contents);
+      const read = vi.spyOn(fs, "readFileSync").mockImplementationOnce(() => {
+        throw new Error("secret-value");
+      });
+
+      try {
+        expect(() => new ConfigService(testConfigDir)).toThrow(`Could not load ${configPath}`);
+      } finally {
+        read.mockRestore();
+      }
+      expect(fs.readFileSync(configPath, "utf8")).toBe(contents);
+    });
+
+    it("does not replace a config created concurrently", () => {
+      const configPath = path.join(testConfigDir, "config.json");
+      const contents = '{"servers":[],"port":9000}';
+      fs.writeFileSync(configPath, contents);
+      const exists = vi.spyOn(fs, "existsSync").mockReturnValueOnce(false);
+
+      try {
+        expect(new ConfigService(testConfigDir).getPort()).toBe(9000);
+      } finally {
+        exists.mockRestore();
+      }
+      expect(fs.readFileSync(configPath, "utf8")).toBe(contents);
     });
 
     it("should load existing config", () => {

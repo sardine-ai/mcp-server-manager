@@ -13,6 +13,7 @@ import {
   mockSettingsService,
   mockDaemonService,
   mockDaemonStatus,
+  mockVersionService,
   mockImportExportService,
   sampleLocalServers,
   sampleRemoteServers,
@@ -52,17 +53,6 @@ vi.mock("../../src/services/import-export.service.js", () => ({
 vi.mock("../../src/shared/formatters.js", () => ({
   formatTokens: vi.fn((n: number) => n.toLocaleString()),
   outputJson: vi.fn(),
-}));
-
-vi.mock("../../src/services/version.service.js", () => ({
-  getVersionService: vi.fn(() => ({
-    checkForUpdate: vi.fn(async () => ({
-      current: "0.0.0",
-      latest: "0.0.0",
-      hasUpdate: false,
-      installCommand: "npm install -g mcp-server-manager",
-    })),
-  })),
 }));
 
 import { App } from "../../src/tui/App.js";
@@ -109,6 +99,17 @@ describe("App Component", () => {
       const { lastFrame } = render(<App />);
 
       expect(lastFrame()).toMatch(/v\d+\.\d+\.\d+/);
+    });
+
+    it("shows the result of the version query", async () => {
+      mockVersionService.checkForUpdate.mockResolvedValueOnce({
+        current: "1.0.0",
+        latest: "9.0.0",
+        hasUpdate: true,
+        installCommand: "npm install -g mcp-server-manager",
+      });
+      const { lastFrame } = render(<App />);
+      await vi.waitFor(() => expect(lastFrame()).toContain("9.0.0"));
     });
   });
 

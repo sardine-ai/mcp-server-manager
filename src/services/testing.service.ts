@@ -2,10 +2,14 @@
  * Testing service - tests MCP servers and discovers tools
  */
 
-import { spawn, ChildProcess } from "child_process";
-import { TextDecoder } from "util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type {
   LocalServer,
   RemoteServer,
@@ -22,26 +26,6 @@ import { getEnvironmentService } from "./environment.service.js";
 import { createLogger } from "../shared/logger.js";
 
 const log = createLogger("TestingService");
-
-/** MCP request structure */
-interface McpRequest {
-  jsonrpc: string;
-  id: number;
-  method: string;
-  params: Record<string, unknown>;
-}
-
-/** MCP tools response */
-interface McpToolsResponse {
-  result?: {
-    tools?: Array<{
-      name: string;
-      description?: string;
-      inputSchema?: Record<string, unknown>;
-      annotations?: ToolAnnotations;
-    }>;
-  };
-}
 
 /** Extended test result with auth info */
 export interface ExtendedServerTestResult extends ServerTestResult {
@@ -63,28 +47,37 @@ export class TestingService {
   private authCallback: AuthCallback | null = null;
   private pendingAuthServers: Set<string> = new Set();
 
-  /** Create initialize request */
-  private createInitRequest(): McpRequest {
-    return {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2024-11-05",
-        capabilities: {},
-        clientInfo: { name: "mcp-tester", version: "1.0.0" },
-      },
-    };
-  }
+  private async discoverTools(createTransport: () => Transport | Promise<Transport>) {
+    const client = new Client({ name: "mcp-tester", version: "1.0.0" }, { capabilities: {} });
+    const close = client.close.bind(client);
+    let closePromise: Promise<void> | undefined;
+    // The SDK starts closing on handshake failure without awaiting it.
+    client.close = () => (closePromise ??= close());
+    const controller = new AbortController();
+    let timedOut = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => {
+        timedOut = true;
+        reject(new Error("Timeout"));
+      }, this.testTimeout);
+    });
 
-  /** Create tools list request */
-  private createToolsListRequest(): McpRequest {
-    return {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/list",
-      params: {},
+    const discover = async () => {
+      const transport = await createTransport();
+      controller.signal.throwIfAborted();
+      await client.connect(transport, { signal: controller.signal });
+      return (await client.listTools(undefined, { signal: controller.signal })).tools;
     };
+
+    try {
+      return await Promise.race([discover(), deadline]);
+    } finally {
+      clearTimeout(timeout);
+      const closing = client.close().catch(() => undefined);
+      if (timedOut) controller.abort();
+      await closing;
+    }
   }
 
   /** Count tokens for a tool (simplified) */
@@ -153,121 +146,32 @@ export class TestingService {
 
   /** Test a local STDIO server */
   async testLocalServer(server: LocalServer): Promise<ServerTestResult> {
-    return new Promise((resolve) => {
-      const filterId = server.id;
-      let proc: ChildProcess;
-      let stdout = "";
-      let resolved = false;
-
-      const cleanup = (): void => {
-        if (!resolved) {
-          resolved = true;
-          try {
-            proc?.kill();
-          } catch (error) {
-            log.debug("Failed to kill process:", error);
-          }
-        }
-      };
-
-      const timeout = setTimeout(() => {
-        cleanup();
-        this.updateToolFilter(filterId, [], "Timeout");
-        resolve({ success: false, error: "Timeout", toolCount: 0 });
-      }, this.testTimeout);
-
-      try {
-        // Get environment service to detect shell
-        const envService = getEnvironmentService();
-        const shellCommand = envService.getShellCommand();
-        const env = { ...process.env, ...(server.env || {}) };
-        const command = envService.expandHome(server.command, env.HOME);
-
-        // If we have zsh available and the command is a shell script or uses shell features,
-        // run it through zsh for better compatibility
-        if (
-          envService.shouldUseZsh() &&
-          (server.command.includes("/") || server.command === "sh" || server.command === "bash")
-        ) {
-          // The command and its args are positional parameters, so the shell
-          // never parses them as syntax (spaces, globs and $() stay literal).
-          const shellArgs = ["-c", 'exec "$@"', "mcpsm", command, ...(server.args ?? [])];
-          proc = spawn(shellCommand, shellArgs, {
-            env,
-            stdio: ["pipe", "pipe", "pipe"],
-          });
-        } else {
-          // Use direct spawn as before
-          proc = spawn(command, server.args, {
-            env,
-            stdio: ["pipe", "pipe", "pipe"],
-          });
-        }
-      } catch (err) {
-        clearTimeout(timeout);
-        const error = err instanceof Error ? err.message : "Spawn error";
-        this.updateToolFilter(filterId, [], error);
-        resolve({ success: false, error, toolCount: 0 });
-        return;
-      }
-
-      proc.stdout?.on("data", (data: Buffer) => {
-        stdout += data.toString();
-
-        const lines = stdout.split("\n");
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          try {
-            const msg = JSON.parse(line) as McpToolsResponse;
-            if (msg.result?.tools) {
-              clearTimeout(timeout);
-              cleanup();
-
-              const tools = msg.result.tools;
-              this.updateToolFilter(filterId, tools);
-
-              resolve({
-                success: true,
-                toolCount: tools.length,
-              });
-              return;
-            }
-          } catch (error) {
-            log.debug("Failed to parse MCP response:", error);
-          }
-        }
+    try {
+      const envService = getEnvironmentService();
+      const env = Object.fromEntries(
+        Object.entries({ ...process.env, ...server.env }).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined
+        )
+      );
+      const command = envService.expandHome(server.command, env.HOME);
+      const useZsh =
+        envService.shouldUseZsh() &&
+        (server.command.includes("/") || server.command === "sh" || server.command === "bash");
+      const transport = new StdioClientTransport({
+        command: useZsh ? envService.getShellCommand() : command,
+        args: useZsh ? ["-c", 'exec "$@"', "mcpsm", command, ...(server.args ?? [])] : server.args,
+        env,
+        stderr: "ignore",
       });
 
-      proc.on("error", (err) => {
-        clearTimeout(timeout);
-        cleanup();
-        this.updateToolFilter(filterId, [], err.message);
-        resolve({ success: false, error: err.message, toolCount: 0 });
-      });
-
-      proc.on("close", (code) => {
-        clearTimeout(timeout);
-        if (!resolved) {
-          resolved = true;
-          const error = `Exited with code ${code}`;
-          this.updateToolFilter(filterId, [], error);
-          resolve({ success: false, error, toolCount: 0 });
-        }
-      });
-
-      // Send MCP requests
-      setTimeout(() => {
-        try {
-          proc.stdin?.write(JSON.stringify(this.createInitRequest()) + "\n");
-
-          setTimeout(() => {
-            proc.stdin?.write(JSON.stringify(this.createToolsListRequest()) + "\n");
-          }, 500);
-        } catch (error) {
-          log.debug("Failed to write to process stdin:", error);
-        }
-      }, 300);
-    });
+      const tools = await this.discoverTools(() => transport);
+      this.updateToolFilter(server.id, tools);
+      return { success: true, toolCount: tools.length };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : "Spawn error";
+      this.updateToolFilter(server.id, [], error);
+      return { success: false, error, toolCount: 0 };
+    }
   }
 
   /** Set callback for handling OAuth authentication */
@@ -451,175 +355,50 @@ export class TestingService {
       return this.testRemoteServerWithSDK(server, skipAuth);
     }
 
-    // For HTTP servers, use direct fetch (faster for simple cases)
+    let unauthorizedResponse: globalThis.Response | undefined;
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), this.testTimeout);
-
-      const headers = await this.getAuthHeaders(server);
-      const messageUrl = server.url;
-
-      // Initialize
-      const initResponse = await fetch(messageUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(this.createInitRequest()),
-        signal: controller.signal,
-      });
-
-      // Handle 401 Unauthorized
-      if (initResponse.status === 401) {
-        clearTimeout(timeout);
-
-        // If skipAuth is true, just return that auth is required without trying OAuth flow
-        if (skipAuth) {
-          const error = "HTTP 401 - Authentication required";
-          this.updateToolFilter(filterId, [], error);
-          return { success: false, error, toolCount: 0, requiresAuth: true };
-        }
-
-        const authResult = await this.handleUnauthorized(server, initResponse);
-        if (authResult) {
-          this.updateToolFilter(filterId, [], authResult.error);
-          return authResult;
-        }
-
-        const error = "HTTP 401 - Authentication required";
-        this.updateToolFilter(filterId, [], error);
-        return { success: false, error, toolCount: 0, requiresAuth: true };
-      }
-
-      if (!initResponse.ok) {
-        clearTimeout(timeout);
-        const error = `HTTP ${initResponse.status}`;
-        this.updateToolFilter(filterId, [], error);
-        return { success: false, error, toolCount: 0 };
-      }
-
-      // Capture session ID if provided (for servers like deepwiki)
-      const sessionId = initResponse.headers.get("mcp-session-id");
-      const toolsHeaders = { ...headers };
-      if (sessionId) {
-        toolsHeaders["mcp-session-id"] = sessionId;
-      }
-
-      // Get tools
-      const toolsResponse = await fetch(messageUrl, {
-        method: "POST",
-        headers: toolsHeaders,
-        body: JSON.stringify(this.createToolsListRequest()),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeout);
-
-      // Handle 401 on tools request
-      if (toolsResponse.status === 401) {
-        // If skipAuth is true, just return that auth is required without trying OAuth flow
-        if (skipAuth) {
-          const error = "HTTP 401 - Authentication required";
-          this.updateToolFilter(filterId, [], error);
-          return { success: false, error, toolCount: 0, requiresAuth: true };
-        }
-
-        const authResult = await this.handleUnauthorized(server, toolsResponse);
-        if (authResult) {
-          this.updateToolFilter(filterId, [], authResult.error);
-          return authResult;
-        }
-
-        const error = "HTTP 401 - Authentication required";
-        this.updateToolFilter(filterId, [], error);
-        return { success: false, error, toolCount: 0, requiresAuth: true };
-      }
-
-      if (!toolsResponse.ok) {
-        const error = `HTTP ${toolsResponse.status}`;
-        this.updateToolFilter(filterId, [], error);
-        return { success: false, error, toolCount: 0 };
-      }
-
-      // Parse response - handle both JSON and SSE
-      let result: McpToolsResponse;
-      const contentType = toolsResponse.headers.get("content-type") || "";
-
-      if (contentType.includes("text/event-stream")) {
-        // Read only the first SSE data event so we don't wait for long-lived streams
-        const reader = toolsResponse.body?.getReader();
-        if (!reader) {
-          const error = "No response body for SSE";
-          this.updateToolFilter(filterId, [], error);
-          return { success: false, error, toolCount: 0 };
-        }
-
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let parsed: McpToolsResponse | null = null;
-
-        try {
-          while (!parsed) {
-            const { value, done } = await reader.read();
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() ?? "";
-
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith("data:")) continue;
-
-              const data = trimmed.slice(5).trim();
-              if (!data || data === "[DONE]") continue;
-
-              if (data.startsWith("{")) {
-                try {
-                  parsed = JSON.parse(data) as McpToolsResponse;
-                  break;
-                } catch (error) {
-                  // Keep reading if first chunk is not parseable JSON
-                  log.debug("Failed to parse SSE chunk, continuing:", error);
-                }
-              }
+      const tools = await this.discoverTools(async () => {
+        const headers = await this.getAuthHeaders(server);
+        return new StreamableHTTPClientTransport(new URL(server.url), {
+          requestInit: { headers },
+          fetch: async (url, init) => {
+            const response = await fetch(url, init);
+            if (init?.method === "POST" && response.status === 401) {
+              unauthorizedResponse = response;
             }
-          }
-        } finally {
-          // Stop reading the stream after first event to avoid waiting for a long-lived connection
-          try {
-            await reader.cancel();
-          } catch {
-            // Ignore cancellation errors
-          }
-        }
-
-        if (!parsed) {
-          const error = "No JSON data in SSE response";
-          this.updateToolFilter(filterId, [], error);
-          return { success: false, error, toolCount: 0 };
-        }
-
-        result = parsed;
-      } else {
-        // Parse JSON response
-        result = (await toolsResponse.json()) as McpToolsResponse;
-      }
-
-      if (result.result?.tools) {
-        const tools = result.result.tools;
-        this.updateToolFilter(filterId, tools);
-        return { success: true, toolCount: tools.length };
-      }
-
-      const error = "No tools in response";
-      this.updateToolFilter(filterId, [], error);
-      return { success: false, error, toolCount: 0 };
+            return response;
+          },
+        });
+      });
+      this.updateToolFilter(filterId, tools);
+      return { success: true, toolCount: tools.length };
     } catch (err) {
-      const error =
-        err instanceof Error
-          ? err.name === "AbortError"
-            ? "Timeout"
-            : err.message
-          : "Unknown error";
+      if (err instanceof StreamableHTTPError && err.code === 401) {
+        if (!skipAuth && unauthorizedResponse) {
+          try {
+            const authResult = await this.handleUnauthorized(server, unauthorizedResponse);
+            if (authResult) {
+              this.updateToolFilter(filterId, [], authResult.error);
+              return authResult;
+            }
+          } catch (authError) {
+            const error = authError instanceof Error ? authError.message : "Unknown error";
+            this.updateToolFilter(filterId, [], error);
+            return { success: false, error, toolCount: 0 };
+          }
+        }
+
+        const error = "HTTP 401 - Authentication required";
+        this.updateToolFilter(filterId, [], error);
+        return { success: false, error, toolCount: 0, requiresAuth: true };
+      }
+
+      let error = err instanceof Error ? err.message : "Unknown error";
+      if (err instanceof StreamableHTTPError && err.code !== undefined && err.code >= 300) {
+        error = `HTTP ${err.code}`;
+      } else if (err instanceof Error && err.name === "AbortError") {
+        error = "Timeout";
+      }
       this.updateToolFilter(filterId, [], error);
       return { success: false, error, toolCount: 0 };
     }

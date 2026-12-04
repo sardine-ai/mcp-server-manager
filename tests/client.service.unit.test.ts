@@ -14,6 +14,7 @@ const clientMocks = vi.hoisted(() => {
     },
     getPrimaryConfigPath: vi.fn(() => "/tmp/mock-client.json"),
     getSecondaryConfigPath: vi.fn(() => "/tmp/mock-client-secondary.json"),
+    getEffectiveConfigPath: vi.fn(() => "/tmp/mock-client.json"),
     isInstalled: vi.fn(() => true),
     readConfig: vi.fn(() => ({ mcpServers: {} })),
     readConfigForUpdate: vi.fn(() => ({ mcpServers: {} })),
@@ -101,6 +102,7 @@ describe("ClientService facade", () => {
     ]);
     mockStrategy().getPrimaryConfigPath = vi.fn(() => path.join(tempDir, "mock-client.json"));
     mockStrategy().getSecondaryConfigPath = vi.fn(() => path.join(tempDir, "secondary.json"));
+    mockStrategy().getEffectiveConfigPath = vi.fn(() => path.join(tempDir, "mock-client.json"));
     mockStrategy().isInstalled = vi.fn(() => true);
     mockStrategy().readConfig = vi.fn(() => ({ mcpServers: {} }));
     mockStrategy().writeConfig = vi.fn(() => true);
@@ -219,10 +221,10 @@ describe("ClientService facade", () => {
     expect(service.clientExists("missing")).toBe(false);
   });
 
-  it("opens existing client configs in the configured editor", () => {
-    const configPath = path.join(tempDir, "mock-client.json");
+  it("opens the effective client config in the configured editor", () => {
+    const configPath = path.join(tempDir, "secondary.json");
     fs.writeFileSync(configPath, "{}");
-    mockStrategy().getPrimaryConfigPath = vi.fn(() => configPath);
+    mockStrategy().getEffectiveConfigPath = vi.fn(() => configPath);
 
     expect(service.openClientConfig("mock" as ClientId)).toEqual({ success: true });
     expect(spawnSyncMock).toHaveBeenCalledWith("test-editor", [configPath], {
@@ -231,7 +233,7 @@ describe("ClientService facade", () => {
   });
 
   it("reports open-client-config failures", () => {
-    mockStrategy().getPrimaryConfigPath = vi.fn(() => path.join(tempDir, "missing.json"));
+    mockStrategy().getEffectiveConfigPath = vi.fn(() => path.join(tempDir, "missing.json"));
     expect(service.openClientConfig("mock" as ClientId)).toEqual({
       success: false,
       error: "Config file does not exist",
@@ -244,7 +246,7 @@ describe("ClientService facade", () => {
 
     const configPath = path.join(tempDir, "mock-client.json");
     fs.writeFileSync(configPath, "{}");
-    mockStrategy().getPrimaryConfigPath = vi.fn(() => configPath);
+    mockStrategy().getEffectiveConfigPath = vi.fn(() => configPath);
     spawnSyncMock.mockImplementationOnce(() => {
       throw new Error("editor failed");
     });

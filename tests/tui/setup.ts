@@ -193,6 +193,15 @@ export const mockDaemonService = {
   getLogFilePath: vi.fn(() => "/tmp/daemon.log"),
 };
 
+export const mockVersionService = {
+  checkForUpdate: vi.fn(async () => ({
+    current: "0.0.0",
+    latest: "0.0.0",
+    hasUpdate: false,
+    installCommand: "npm install -g mcp-server-manager",
+  })),
+};
+
 export const mockAuthService = {
   ensureValidToken: vi.fn(() => Promise.resolve(false)),
   hasValidToken: vi.fn(() => false),
@@ -209,7 +218,7 @@ export const mockAuthService = {
     refreshToken: "refresh",
     tokenType: "Bearer",
   })),
-  getValidToken: vi.fn(() => Promise.resolve("refreshed-token")),
+  getValidToken: vi.fn(() => Promise.resolve<string | null>("refreshed-token")),
   startOAuthFlow: vi.fn(() => Promise.resolve({ authUrl: "https://auth", state: "state1" })),
   waitForAuth: vi.fn(() => Promise.resolve({ success: true, expiresAt: Date.now() + 1000 })),
   stopCallbackServer: vi.fn(),
@@ -280,6 +289,10 @@ vi.mock("../../src/services/daemon.service.js", async (importOriginal) => ({
   STARTUP_HEALTH_CHECK_INTERVAL_MS: 1,
 }));
 
+vi.mock("../../src/services/version.service.js", () => ({
+  getVersionService: vi.fn(() => mockVersionService),
+}));
+
 vi.mock("../../src/services/auth.service.js", () => ({
   getAuthService: vi.fn(() => mockAuthService),
   AuthService: vi.fn(() => mockAuthService),
@@ -343,8 +356,10 @@ export const KEYS = {
  * Render a component with QueryClientProvider and ThemeProvider wrappers
  * This ensures all components have access to the query client and theme context
  */
-export function render(component: React.ReactElement): ReturnType<typeof inkRender> {
-  const queryClient = createTestQueryClient();
+export function render(
+  component: React.ReactElement,
+  queryClient = createTestQueryClient()
+): ReturnType<typeof inkRender> {
   return inkRender(
     React.createElement(
       QueryClientProvider,

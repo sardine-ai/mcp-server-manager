@@ -36,7 +36,7 @@ export interface ServerToolFilter {
   allTools?: string[];
   /** Per-tool data (tokens, etc.) */
   toolsData?: Record<string, ToolData>;
-  /** Total tokens for all enabled tools */
+  /** Total tokens for all discovered tools */
   totalTokens?: number;
   /** Last error encountered while testing this server */
   error?: string;

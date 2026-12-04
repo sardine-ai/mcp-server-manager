@@ -4,7 +4,7 @@ Commands for managing MCP servers.
 
 ## list
 
-List all configured servers.
+List all configured servers. Token totals include enabled tools when per-tool data is available; older aggregate-only data is shown as stored.
 
 ```bash
 mcpsm list [options]
@@ -12,10 +12,10 @@ mcpsm list [options]
 
 ### Options
 
-| Option     | Description                |
-| ---------- | -------------------------- |
-| `--json`   | Output in JSON format      |
-| `--tokens` | Show per-tool token counts |
+| Option     | Description                    |
+| ---------- | ------------------------------ |
+| `--json`   | Output in JSON format          |
+| `--tokens` | Show enabled-tool token totals |
 
 ### Examples
 
@@ -94,7 +94,7 @@ Servers added before arguments were passed literally may have stored fragments l
 
 ## remove
 
-Remove a server. Aliases: `rm`, `delete`
+Remove a server. Aliases: `rm`, `delete`. The command asks for confirmation in a terminal; `--yes` is required for non-interactive use.
 
 ```bash
 mcpsm remove <name|id> [options]
@@ -187,7 +187,7 @@ mcpsm enable api
 
 ## test
 
-Test server connectivity and discover tools.
+Test server connectivity and discover tools. Tests validate the MCP handshake and tool schemas, like gateway connections. Streamable HTTP tests follow redirects only within the same origin, or from HTTP to HTTPS on the same host using default ports.
 
 ```bash
 mcpsm test [name|id]

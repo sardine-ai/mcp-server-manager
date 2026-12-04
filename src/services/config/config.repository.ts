@@ -4,6 +4,7 @@ import type { AppConfig, ConfigPaths, SelectionState, ToolFilters } from "../../
 import { createLogger } from "../../shared/logger.js";
 import {
   ensurePrivateDirectory,
+  PRIVATE_FILE_MODE,
   protectExistingPrivateFile,
   writePrivateJsonFile,
 } from "../../shared/secure-storage.js";
@@ -94,30 +95,42 @@ export class ConfigRepository {
 
   private loadConfig(): AppConfig {
     try {
-      if (fs.existsSync(this.paths.configPath)) {
-        protectExistingPrivateFile(this.paths.configPath);
-        const data = fs.readFileSync(this.paths.configPath, "utf8");
-        const parsed = JSON.parse(data) as Partial<AppConfig>;
-
-        const normalizeServers = (servers: unknown[]): AppConfig["servers"] =>
-          Array.isArray(servers) ? servers.map((s) => s as AppConfig["servers"][number]) : [];
-
-        const normalizeRemoteServers = (servers: unknown[]): AppConfig["remoteServers"] =>
-          Array.isArray(servers) ? servers.map((s) => s as AppConfig["remoteServers"][number]) : [];
-
-        return {
-          servers: normalizeServers(parsed.servers || []),
-          remoteServers: normalizeRemoteServers(parsed.remoteServers || []),
-          port: typeof parsed.port === "number" ? parsed.port : DEFAULT_CONFIG.port,
-        };
+      if (!fs.existsSync(this.paths.configPath)) {
+        try {
+          fs.writeFileSync(this.paths.configPath, JSON.stringify(DEFAULT_CONFIG, null, 2), {
+            mode: PRIVATE_FILE_MODE,
+            flag: "wx",
+          });
+          protectExistingPrivateFile(this.paths.configPath);
+          return { ...DEFAULT_CONFIG };
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+        }
       }
-    } catch (error) {
-      log.debug("Failed to load config, using defaults:", error);
-    }
 
-    const fallback = { ...DEFAULT_CONFIG };
-    writePrivateJsonFile(this.paths.configPath, fallback);
-    return fallback;
+      protectExistingPrivateFile(this.paths.configPath);
+      const data = fs.readFileSync(this.paths.configPath, "utf8");
+      const parsed = JSON.parse(data) as Partial<AppConfig>;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Invalid configuration");
+      }
+
+      const normalizeServers = (servers: unknown[]): AppConfig["servers"] =>
+        Array.isArray(servers) ? servers.map((s) => s as AppConfig["servers"][number]) : [];
+
+      const normalizeRemoteServers = (servers: unknown[]): AppConfig["remoteServers"] =>
+        Array.isArray(servers) ? servers.map((s) => s as AppConfig["remoteServers"][number]) : [];
+
+      return {
+        servers: normalizeServers(parsed.servers || []),
+        remoteServers: normalizeRemoteServers(parsed.remoteServers || []),
+        port: typeof parsed.port === "number" ? parsed.port : DEFAULT_CONFIG.port,
+      };
+    } catch {
+      throw new Error(
+        `Could not load ${this.paths.configPath}. Fix or move the file before continuing; its contents were not overwritten.`
+      );
+    }
   }
 
   private loadToolFilters(): ToolFilters {

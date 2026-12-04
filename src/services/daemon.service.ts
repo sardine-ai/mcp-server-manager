@@ -5,6 +5,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
+import { fileURLToPath } from "node:url";
 import { spawn, execSync, ChildProcess } from "child_process";
 import { ofetch } from "ofetch";
 import { getConfigService } from "./config.service.js";
@@ -13,6 +14,27 @@ import type { Result } from "../types/index.js";
 import { createLogger } from "../shared/logger.js";
 
 const log = createLogger("DaemonService");
+
+export function resolveDaemonCliPath(moduleUrl: string) {
+  let dir = path.dirname(fileURLToPath(moduleUrl));
+  while (true) {
+    const distCli = path.join(dir, "dist", "cli", "index.js");
+    const binCli = path.join(dir, "bin", "cli.js");
+    if (fs.existsSync(distCli)) return distCli;
+    if (fs.existsSync(binCli)) return binCli;
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error("Could not locate the MCP Server Manager CLI");
+    dir = parent;
+  }
+}
+
+function escapeXml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function quoteSystemd(value: string) {
+  return JSON.stringify(value.replaceAll("%", "%%"));
+}
 
 /** Health check configuration constants */
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
@@ -321,13 +343,7 @@ export class DaemonService {
       return this.waitForDaemonPid();
     }
 
-    // Find the CLI path - using import.meta.url for ES modules
-    const currentDir = path.dirname(new URL(import.meta.url).pathname);
-    const cliPath = path.join(currentDir, "..", "..", "bin", "cli.js");
-
-    // Check if dist exists, use that instead
-    const distCliPath = path.join(currentDir, "..", "..", "dist", "cli", "index.js");
-    const finalCliPath = fs.existsSync(distCliPath) ? distCliPath : cliPath;
+    const cliPath = resolveDaemonCliPath(import.meta.url);
 
     // Start the gateway process in background
     this.ensureLogsDir();
@@ -343,16 +359,23 @@ export class DaemonService {
     // effect after the login shell finishes sourcing profile scripts.
     // This ensures the daemon and child processes use the same Node version.
     const nodeBinDir = path.dirname(process.execPath);
-    const selectionArgs = explicitSelection
-      ? ` ${explicitSelection.map((id) => `"${id}"`).join(" ")}`
-      : "";
-    const fullCommand = `export PATH="${nodeBinDir}:$PATH" && "${process.execPath}" "${finalCliPath}" daemon start --foreground${selectionArgs}`;
-
-    const child: ChildProcess = spawn(shellCommand, ["-l", "-c", fullCommand], {
-      detached: true,
-      stdio: ["ignore", logStream, logStream],
-      env,
-    });
+    const child: ChildProcess = spawn(
+      shellCommand,
+      [
+        "-l",
+        "-c",
+        'export PATH="$1:$PATH"; shift; exec "$@"',
+        "mcpsm",
+        nodeBinDir,
+        process.execPath,
+        cliPath,
+        "daemon",
+        "start",
+        "--foreground",
+        ...(explicitSelection || []),
+      ],
+      { detached: true, stdio: ["ignore", logStream, logStream], env }
+    );
 
     child.unref();
 
@@ -631,11 +654,8 @@ export class DaemonService {
 
   /** Generate LaunchAgent content for macOS */
   private generateLaunchAgentContent(): string {
-    const nodePath = process.execPath;
-    const currentDir = path.dirname(new URL(import.meta.url).pathname);
-    const cliPath = path.join(currentDir, "..", "..", "bin", "cli.js");
-    const distCliPath = path.join(currentDir, "..", "..", "dist", "cli", "index.js");
-    const finalCliPath = fs.existsSync(distCliPath) ? distCliPath : cliPath;
+    const nodePath = escapeXml(process.execPath);
+    const cliPath = escapeXml(resolveDaemonCliPath(import.meta.url));
 
     return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -646,7 +666,7 @@ export class DaemonService {
     <key>ProgramArguments</key>
     <array>
         <string>${nodePath}</string>
-        <string>${finalCliPath}</string>
+        <string>${cliPath}</string>
         <string>daemon</string>
         <string>start</string>
         <string>--foreground</string>
@@ -656,15 +676,15 @@ export class DaemonService {
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>${this.logFile}</string>
+    <string>${escapeXml(this.logFile)}</string>
     <key>StandardErrorPath</key>
-    <string>${this.logFile}</string>
+    <string>${escapeXml(this.logFile)}</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>MCPSM_DAEMON</key>
         <string>1</string>
         <key>MCP_MANAGER_CONFIG_DIR</key>
-        <string>${this.configDir}</string>
+        <string>${escapeXml(this.configDir)}</string>
     </dict>
 </dict>
 </plist>`;
@@ -672,11 +692,9 @@ export class DaemonService {
 
   /** Generate systemd service content for Linux */
   private generateSystemdContent(): string {
-    const nodePath = process.execPath;
-    const currentDir = path.dirname(new URL(import.meta.url).pathname);
-    const cliPath = path.join(currentDir, "..", "..", "bin", "cli.js");
-    const distCliPath = path.join(currentDir, "..", "..", "dist", "cli", "index.js");
-    const finalCliPath = fs.existsSync(distCliPath) ? distCliPath : cliPath;
+    const nodePath = quoteSystemd(process.execPath);
+    const cliPath = quoteSystemd(resolveDaemonCliPath(import.meta.url));
+    const logFile = this.logFile.replaceAll("%", "%%");
 
     return `[Unit]
 Description=MCP Server Manager Gateway
@@ -684,12 +702,12 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=${nodePath} ${finalCliPath} daemon start --foreground
+ExecStart=:${nodePath} ${cliPath} daemon start --foreground
 Restart=always
 Environment=MCPSM_DAEMON=1
-Environment="MCP_MANAGER_CONFIG_DIR=${this.configDir}"
-StandardOutput=append:${this.logFile}
-StandardError=append:${this.logFile}
+Environment=${quoteSystemd(`MCP_MANAGER_CONFIG_DIR=${this.configDir}`)}
+StandardOutput=append:${logFile}
+StandardError=append:${logFile}
 
 [Install]
 WantedBy=default.target`;
@@ -736,7 +754,9 @@ WantedBy=default.target`;
     try {
       const content = fs.readFileSync(file, "utf8");
       return (
+        content.includes(`<string>${escapeXml(this.logFile)}</string>`) ||
         content.includes(`<string>${this.logFile}</string>`) ||
+        content.includes(`append:${this.logFile.replaceAll("%", "%%")}\n`) ||
         content.includes(`append:${this.logFile}\n`)
       );
     } catch {

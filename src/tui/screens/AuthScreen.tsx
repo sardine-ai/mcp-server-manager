@@ -2,7 +2,8 @@
  * AuthScreen - OAuth authentication management for MCP servers (ink component)
  */
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box, Text, useInput } from "ink";
 import Spinner from "ink-spinner";
 import open from "open";
@@ -23,7 +24,18 @@ interface AuthScreenProps {
   onAuthComplete?: (serverId: string, success: boolean) => void;
 }
 
-type AuthPhase = "idle" | "authenticating" | "waiting" | "success" | "error";
+type AuthPhase = "idle" | "authenticating" | "waiting" | "error";
+
+type AuthSnapshot = {
+  serverId: string;
+  status: Omit<AuthStatus, "tokenPreview">;
+  hasRefresh: boolean;
+  isBearerOnly: boolean;
+};
+
+type AuthProgress = { phase: AuthPhase; error?: string; authUrl?: string };
+
+const AUTH_STATUS_KEY = ["auth-screen-status"];
 
 interface ServerAuthState {
   server: RemoteServer;
@@ -41,9 +53,11 @@ export function AuthScreen({
   onAuthComplete,
 }: AuthScreenProps): React.ReactElement {
   const { theme } = useTheme();
-  const [allServers, setAllServers] = useState<ServerAuthState[]>([]);
+  const queryClient = useQueryClient();
+  const configService = getConfigService();
+  const authService = getAuthService();
+  const [progress, setProgress] = useState<Record<string, AuthProgress>>({});
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
   const [currentAuthServer, setCurrentAuthServer] = useState<string | null>(null);
   const [message, setMessage] = useState<string>("");
   const [confirmRevoke, setConfirmRevoke] = useState<{ id: string; name: string } | null>(null);
@@ -56,110 +70,105 @@ export function AuthScreen({
     }
   }, []);
 
-  // Load servers and their auth status
-  const loadServers = useCallback(async (): Promise<void> => {
-    const configService = getConfigService();
-    const authService = getAuthService();
-    const testingService = getTestingService();
-
-    const allRemoteServers = configService.getRemoteServers();
-    const states: ServerAuthState[] = [];
-
-    // Collect all refresh promises to await before rendering
-    const refreshPromises: Promise<void>[] = [];
-
-    for (const server of allRemoteServers) {
-      const isExpired = authService.isTokenExpired(server);
-      const isRefreshable = authService.isRefreshable(server);
-
-      // Attempt refresh for expired-but-refreshable tokens
-      if (isExpired && isRefreshable) {
-        refreshPromises.push(
-          authService.ensureValidToken(server).then(() => {})
-        );
-      }
-    }
-
-    // Await all refresh attempts before building UI state
-    if (refreshPromises.length > 0) {
+  const { data: snapshots = [], isLoading, isError } = useQuery({
+    queryKey: AUTH_STATUS_KEY,
+    queryFn: async () => {
+      const testingService = getTestingService();
+      const refreshPromises = configService
+        .getRemoteServers()
+        .filter((server) => authService.isTokenExpired(server) && authService.isRefreshable(server))
+        .map((server) => authService.ensureValidToken(server));
       await Promise.allSettled(refreshPromises);
-    }
 
-    for (const server of allRemoteServers) {
-      const token = authService.getTokenForServer(server);
-      const isExpired = authService.isTokenExpired(server);
-      const isOAuthEnabled = server.oauth?.enabled || false;
-      const isBearerOnly = !isOAuthEnabled;
+      const states: AuthSnapshot[] = [];
+      for (const server of configService.getRemoteServers()) {
+        const token = authService.getTokenForServer(server);
+        const hasToken = !!token;
+        const isOAuth = !!server.oauth?.enabled;
+        const hasStoredToken = !!authService.getStoredToken(server.id);
+        let requiresAuth = false;
+        if (!hasToken && isOAuth) {
+          const testResult = await testingService.testRemoteServer(server, true);
+          requiresAuth = testResult.requiresAuth || false;
+        }
+        if (!isOAuth && !hasToken && !hasStoredToken) continue;
 
-      const hasToken = !!token;
-      // A credential stored for another URL is unusable but still removable, so revocation
-      // is gated on the record, not on the token the gateway is allowed to send.
-      const hasStoredToken = !!authService.getStoredToken(server.id);
-      const hasRefresh = !!token?.refreshToken || !!server.oauth?.clientSecret;
-
-      // Check if server actually needs auth (test it) - only if no tokens at all
-      let requiresAuth = false;
-      if (!hasToken && isOAuthEnabled) {
-        // Quick test to see if server needs auth
-        const testResult = await testingService.testRemoteServer(server, true);
-        requiresAuth = testResult.requiresAuth || false;
+        const isExpired = authService.isTokenExpired(server);
+        states.push({
+          serverId: server.id,
+          status: {
+            serverId: server.id,
+            serverName: server.name,
+            hasToken,
+            isOAuth: isOAuth || hasToken,
+            isExpired,
+            expiresAt: token?.expiresAt,
+            requiresAuth: (!hasToken && isOAuth) || isExpired || requiresAuth,
+          },
+          hasRefresh: !!token?.refreshToken || !!server.oauth?.clientSecret,
+          isBearerOnly: !isOAuth,
+        });
       }
+      return states;
+    },
+    retry: false,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+  });
 
-      const shouldInclude = isOAuthEnabled || hasToken || hasStoredToken;
-      if (!shouldInclude) {
-        continue;
-      }
-
-      const needsAuth =
-        (!hasToken && isOAuthEnabled) ||
-        isExpired ||
-        requiresAuth;
-
-      const status: AuthStatus = {
-        serverId: server.id,
-        serverName: server.name,
-        hasToken,
-        isOAuth: isOAuthEnabled || hasToken,
-        isExpired,
-        expiresAt: token?.expiresAt,
-        tokenPreview: hasToken ? authService.getTokenPreview(server) || undefined : undefined,
-        requiresAuth: needsAuth,
-      };
-
-      states.push({
+  const remoteServers = snapshots.length ? configService.getRemoteServers() : [];
+  const allServers: ServerAuthState[] = snapshots.flatMap((snapshot) => {
+    const server = remoteServers.find((item) => item.id === snapshot.serverId);
+    if (!server) return [];
+    return [
+      {
+        ...snapshot,
         server,
-        status,
-        phase: "idle",
-        hasRefresh,
-        isBearerOnly,
-      });
-    }
+        status: {
+          ...snapshot.status,
+          tokenPreview: snapshot.status.hasToken
+            ? authService.getTokenPreview(server) || undefined
+            : undefined,
+        },
+        ...progress[server.id],
+        phase: progress[server.id]?.phase ?? "idle",
+      },
+    ];
+  });
 
-    setAllServers(states);
-    setIsLoading(false);
-
+  const setServerProgress = useCallback((serverId: string, value: AuthProgress) => {
+    setProgress((previous) => ({ ...previous, [serverId]: value }));
   }, []);
 
-  useEffect(() => {
-    loadServers();
-  }, [loadServers]);
+  const updateStatus = useCallback(
+    (serverId: string, patch: Partial<AuthSnapshot["status"]>) => {
+      queryClient.setQueryData<AuthSnapshot[]>(AUTH_STATUS_KEY, (previous) =>
+        previous?.map((entry) =>
+          entry.serverId === serverId ? { ...entry, status: { ...entry.status, ...patch } } : entry
+        )
+      );
+    },
+    [queryClient]
+  );
+
+  const loadServers = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: AUTH_STATUS_KEY }),
+    [queryClient]
+  );
 
   // Start authentication for a server
   const startAuth = useCallback(
-    async (server: RemoteServer): Promise<void> => {
+    async (server: RemoteServer) => {
       const configService = getConfigService();
       const authService = getAuthService();
       const testingService = getTestingService();
 
+      void queryClient.cancelQueries({ queryKey: AUTH_STATUS_KEY });
       setCurrentAuthServer(server.id);
       setMessage(`Starting authentication for ${server.name}...`);
-
-      // Update server state to authenticating
-      setAllServers((prev) =>
-        prev.map((s) =>
-          s.server.id === server.id ? { ...s, phase: "authenticating" as AuthPhase } : s
-        )
-      );
+      setServerProgress(server.id, { phase: "authenticating" });
 
       // Auto-enable OAuth if not enabled
       if (!server.oauth?.enabled) {
@@ -174,26 +183,13 @@ export function AuthScreen({
       const flow = await authService.startOAuthFlow(server, testResult.authRequirements);
 
       if (!flow) {
-        setAllServers((prev) =>
-          prev.map((s) =>
-            s.server.id === server.id
-              ? { ...s, phase: "error" as AuthPhase, error: "Could not start OAuth flow" }
-              : s
-          )
-        );
+        setServerProgress(server.id, { phase: "error", error: "Could not start OAuth flow" });
         setCurrentAuthServer(null);
         setMessage("Could not start OAuth flow - server may not support OAuth discovery");
-        return;
+        return false;
       }
 
-      // Update state with auth URL
-      setAllServers((prev) =>
-        prev.map((s) =>
-          s.server.id === server.id
-            ? { ...s, phase: "waiting" as AuthPhase, authUrl: flow.authUrl }
-            : s
-        )
-      );
+      setServerProgress(server.id, { phase: "waiting", authUrl: flow.authUrl });
 
       setMessage(`Opening browser for ${server.name}...`);
 
@@ -215,105 +211,62 @@ export function AuthScreen({
         const verification = await testingService.testRemoteServer(server);
         if (!verification.success) {
           const error = `OAuth login completed, but connection test failed: ${verification.error || "Unknown error"}`;
-          setAllServers((prev) =>
-            prev.map((s) =>
-              s.server.id === server.id
-                ? {
-                    ...s,
-                    phase: "error" as AuthPhase,
-                    error,
-                    status: { ...s.status, requiresAuth: verification.requiresAuth || false },
-                  }
-                : s
-            )
-          );
+          setServerProgress(server.id, { phase: "error", error });
+          updateStatus(server.id, { requiresAuth: verification.requiresAuth || false });
           setMessage(error);
           onAuthComplete?.(server.id, false);
           refreshDaemonIfRunning("authentication");
           setCurrentAuthServer(null);
-          return;
+          return false;
         }
 
-        setAllServers((prev) =>
-          prev.map((s) =>
-            s.server.id === server.id
-              ? {
-                  ...s,
-                  phase: "success" as AuthPhase,
-                  status: {
-                    ...s.status,
-                    hasToken: true,
-                    requiresAuth: false,
-                    isExpired: false,
-                    expiresAt: authResult.expiresAt ?? authService.getTokenForServer(server)?.expiresAt,
-                    tokenPreview: authService.getTokenPreview(server) || undefined,
-                  },
-                }
-              : s
-          )
-        );
+        setServerProgress(server.id, { phase: "idle" });
+        updateStatus(server.id, {
+          hasToken: true,
+          requiresAuth: false,
+          isExpired: false,
+          expiresAt: authResult.expiresAt ?? authService.getTokenForServer(server)?.expiresAt,
+        });
         setMessage(`${server.name} authenticated successfully!`);
         onAuthComplete?.(server.id, true);
         refreshDaemonIfRunning("authentication");
 
-        // Switch to authenticated view after a delay
-        setTimeout(() => {
-          setAllServers((prev) =>
-            prev.map((s) =>
-              s.server.id === server.id ? { ...s, phase: "idle" as AuthPhase } : s
-            )
-          );
-          // Refresh from source of truth to clear any stale "expired" flags
-          void loadServers();
-        }, 1500);
+        void loadServers();
       } else {
-        setAllServers((prev) =>
-          prev.map((s) =>
-            s.server.id === server.id
-              ? { ...s, phase: "error" as AuthPhase, error: authResult.error }
-              : s
-          )
-        );
+        setServerProgress(server.id, { phase: "error", error: authResult.error });
         setMessage(`Authentication failed: ${authResult.error}`);
         onAuthComplete?.(server.id, false);
       }
 
       setCurrentAuthServer(null);
+      return authResult.success;
     },
-    [onAuthComplete, refreshDaemonIfRunning, loadServers]
+    [
+      onAuthComplete,
+      queryClient,
+      refreshDaemonIfRunning,
+      loadServers,
+      setServerProgress,
+      updateStatus,
+    ]
   );
 
   // Revoke authentication for a server
   const revokeAuth = useCallback(
     (serverId: string): void => {
-      const authService = getAuthService();
+      void queryClient.cancelQueries({ queryKey: AUTH_STATUS_KEY });
       authService.removeToken(serverId);
       refreshDaemonIfRunning("revoking auth");
-
-      setAllServers((prev) =>
-        prev.map((s) =>
-          s.server.id === serverId
-            ? {
-                ...s,
-                status: {
-                  ...s.status,
-                  hasToken: false,
-                  requiresAuth: true,
-                  tokenPreview: undefined,
-                },
-                phase: "idle" as AuthPhase,
-              }
-            : s
-        )
-      );
+      updateStatus(serverId, { hasToken: false, requiresAuth: true });
+      setServerProgress(serverId, { phase: "idle" });
 
       setMessage(`Token revoked for ${serverId}`);
       setConfirmRevoke(null);
 
       // Reload to update the lists
-      loadServers();
+      void loadServers();
     },
-    [loadServers, refreshDaemonIfRunning]
+    [authService, loadServers, queryClient, refreshDaemonIfRunning, setServerProgress, updateStatus]
   );
 
   const loginAll = useCallback(async () => {
@@ -325,10 +278,14 @@ export function AuthScreen({
       return;
     }
 
+    let hasSuccessfulLogin = false;
     for (const entry of targets) {
-      await startAuth(entry.server);
+      if (await startAuth(entry.server)) hasSuccessfulLogin = true;
     }
-  }, [allServers, startAuth]);
+    if (hasSuccessfulLogin && targets.length > 1) {
+      void queryClient.invalidateQueries({ queryKey: AUTH_STATUS_KEY }, { cancelRefetch: false });
+    }
+  }, [allServers, queryClient, startAuth]);
 
   // Handle keyboard input
   useInput(
@@ -347,11 +304,7 @@ export function AuthScreen({
           authService.cancelPendingAuth(currentAuthServer);
           setCurrentAuthServer(null);
           setMessage("Authentication cancelled");
-          setAllServers((prev) =>
-            prev.map((s) =>
-              s.server.id === currentAuthServer ? { ...s, phase: "idle" as AuthPhase } : s
-            )
-          );
+          setServerProgress(currentAuthServer, { phase: "idle" });
         }
         return;
       }
@@ -407,6 +360,14 @@ export function AuthScreen({
           </Text>
           <Text>Checking OAuth servers...</Text>
         </Box>
+      </ScreenLayout>
+    );
+  }
+
+  if (isError && snapshots.length === 0) {
+    return (
+      <ScreenLayout title="OAuth Management" menuSections={authMenuSections}>
+        <Text color={theme.colors.error}>Could not load authentication status.</Text>
       </ScreenLayout>
     );
   }

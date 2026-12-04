@@ -7,6 +7,8 @@ import { colors, c } from "../../shared/colors.js";
 import { outputJson } from "../../shared/formatters.js";
 import { parseEnvInput, normalizeEnv } from "../../shared/env.js";
 import { parseArgsInput } from "../../shared/args.js";
+import { confirmAction } from "../../shared/prompts.js";
+import { getEnabledTokenTotal } from "../../shared/tokens.js";
 import { getConfigService } from "../../services/config.service.js";
 import { getTestingService } from "../../services/testing.service.js";
 import { getAuthService } from "../../services/auth.service.js";
@@ -48,7 +50,7 @@ export function registerServerCommands(program: Command): void {
               ...redacted,
               type: "stdio",
               toolCount: toolFilters[s.id]?.allTools?.length || 0,
-              tokens: toolFilters[s.id]?.totalTokens || 0,
+              tokens: getEnabledTokenTotal(toolFilters[s.id]) ?? 0,
             };
           }),
           remoteServers: remoteServers.map((s) => {
@@ -56,7 +58,7 @@ export function registerServerCommands(program: Command): void {
             return {
               ...redacted,
               toolCount: toolFilters[`remote:${s.id}`]?.allTools?.length || 0,
-              tokens: toolFilters[`remote:${s.id}`]?.totalTokens || 0,
+              tokens: getEnabledTokenTotal(toolFilters[`remote:${s.id}`]) ?? 0,
             };
           }),
         });
@@ -76,9 +78,10 @@ export function registerServerCommands(program: Command): void {
         for (const server of servers) {
           const filter = toolFilters[server.id];
           const toolCount = filter?.allTools?.length || 0;
+          const enabledTokens = options.tokens ? getEnabledTokenTotal(filter) : null;
           const tokens =
-            options.tokens && filter?.totalTokens
-              ? ` · ${colors.magenta}${filter.totalTokens} tokens${colors.reset}`
+            enabledTokens !== null
+              ? ` · ${colors.magenta}${enabledTokens} tokens${colors.reset}`
               : "";
 
           console.log(
@@ -97,9 +100,10 @@ export function registerServerCommands(program: Command): void {
         for (const server of remoteServers) {
           const filter = toolFilters[`remote:${server.id}`];
           const toolCount = filter?.allTools?.length || 0;
+          const enabledTokens = options.tokens ? getEnabledTokenTotal(filter) : null;
           const tokens =
-            options.tokens && filter?.totalTokens
-              ? ` · ${colors.magenta}${filter.totalTokens} tokens${colors.reset}`
+            enabledTokens !== null
+              ? ` · ${colors.magenta}${enabledTokens} tokens${colors.reset}`
               : "";
 
           // OAuth status
@@ -369,13 +373,7 @@ export function registerServerCommands(program: Command): void {
     .description("Remove a server")
     .option("-y, --yes", "Confirm deletion (required for non-interactive mode)")
     .action(async (nameOrId, options) => {
-      const isInteractive = process.stdin.isTTY;
-      if (!options.yes && !isInteractive) {
-        console.log(`${c.cross} Confirmation required in non-interactive mode`);
-        console.log(`${colors.gray}Please run with --yes or -y to confirm deletion${colors.reset}`);
-        console.log(`${colors.gray}Example: mcpsm remove ${nameOrId} --yes${colors.reset}`);
-        process.exit(1);
-      }
+      if (!(await confirmAction(`Remove server '${nameOrId}'?`, options.yes))) return;
 
       const configService = getConfigService();
       const result = configService.findServer(nameOrId);

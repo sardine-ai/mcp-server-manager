@@ -4,6 +4,7 @@
 
 import React, { useState, useCallback } from "react";
 import { Box, Text, useInput } from "ink";
+import { useMutation } from "@tanstack/react-query";
 import { ScreenLayout, ScrollableList } from "../components/index.js";
 import { createMenuSections } from "../utils/menu.js";
 import { getConfigService } from "../../services/config.service.js";
@@ -14,7 +15,7 @@ import type { ServerToolFilter } from "../../types/index.js";
 import { formatTokens } from "../../shared/formatters.js";
 import { getToolBadges, getToolNamesByKind } from "../../shared/toolAnnotations.js";
 import type { ToolKind } from "../../shared/toolAnnotations.js";
-import { getEnabledTokenTotal } from "../utils/tokenTotals.js";
+import { getEnabledTokenTotal } from "../../shared/tokens.js";
 import { useTheme } from "../theme/index.js";
 
 interface ToolsScreenProps {
@@ -30,7 +31,6 @@ interface ToolsState {
   currentToolIndex: number;
   message: string | null;
   messageType: "success" | "error" | "info";
-  isTesting: boolean;
   view: "server" | "global";
   globalIndex: number;
 }
@@ -103,7 +103,6 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
       currentToolIndex: 0,
       message: null,
       messageType: "info",
-      isTesting: false,
       view: serverId ? "server" : "global",
       globalIndex: 0,
     };
@@ -111,11 +110,13 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
 
   // Reload tools from config
   const reloadTools = useCallback(
-    (preserveIndex = false) => {
+    (serverId: string, preserveIndex = false) => {
       const toolFilters = configService.getToolFilters();
-      const filter = state.serverId ? toolFilters[state.serverId] || null : null;
+      const filter = serverId ? toolFilters[serverId] || null : null;
 
       setState((prev) => {
+        if (prev.serverId !== serverId) return prev;
+
         const nextRows = buildRows(filter);
         const selectedRow = buildRows(prev.filter)[prev.currentToolIndex];
         const selectedIndex = selectedRow
@@ -132,20 +133,27 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
         };
       });
     },
-    [state.serverId, configService]
+    [configService]
   );
 
   // Show temporary message
-  const showMessage = useCallback((msg: string, type: "success" | "error" | "info" = "info") => {
-    setState((prev) => ({ ...prev, message: msg, messageType: type }));
-    setTimeout(() => {
-      setState((prev) => ({ ...prev, message: null }));
-    }, 2000);
-  }, []);
+  const showMessage = useCallback(
+    (msg: string, type: "success" | "error" | "info" = "info", serverId?: string) => {
+      setState((prev) =>
+        serverId && prev.serverId !== serverId ? prev : { ...prev, message: msg, messageType: type }
+      );
+      setTimeout(() => {
+        setState((prev) =>
+          serverId && prev.serverId !== serverId ? prev : { ...prev, message: null }
+        );
+      }, 2000);
+    },
+    []
+  );
 
   const changeToolAvailability = (enabled: boolean, toolNames?: string[]) => {
     void setToolAvailability(state.serverId, enabled, toolNames).catch(logToolRefreshError);
-    reloadTools(true);
+    reloadTools(state.serverId, true);
   };
 
   const buildGlobalTotals = useCallback(() => {
@@ -168,7 +176,7 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
       })),
     ].map((item) => ({
       ...item,
-      totalTokens: item.filter?.totalTokens ?? 0,
+      totalTokens: getEnabledTokenTotal(item.filter) ?? 0,
       toolCount: item.filter?.allTools?.length ?? 0,
     }));
 
@@ -177,49 +185,46 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
     return { items, grandTotal };
   }, [configService]);
 
-  const discoverTools = useCallback(async () => {
+  const discoverMutation = useMutation({
+    mutationFn: async (serverId: string) => {
+      const id = serverId.startsWith("remote:") ? serverId.replace("remote:", "") : serverId;
+      const result = configService.findServer(id);
+      if (!result) {
+        showMessage("Server not found", "error", serverId);
+        return;
+      }
+
+      try {
+        const testResult = await testingService.testServer(result.server, result.type);
+        reloadTools(serverId, true);
+        if (testResult.success) {
+          showMessage(`Discovered ${testResult.toolCount ?? 0} tools`, "success", serverId);
+        } else {
+          showMessage(testResult.error || "Discovery failed", "error", serverId);
+        }
+      } catch (error) {
+        showMessage(
+          error instanceof Error ? error.message : "Failed to discover tools",
+          "error",
+          serverId
+        );
+      } finally {
+        void daemonService.refreshTools().catch(logToolRefreshError);
+      }
+    },
+    retry: false,
+  });
+
+  const discoverTools = () => {
     const { serverId } = state;
     if (!serverId) {
       showMessage("No server selected to test", "error");
       return;
     }
 
-    const id = serverId.startsWith("remote:") ? serverId.replace("remote:", "") : serverId;
-    const result = configService.findServer(id);
-    if (!result) {
-      showMessage("Server not found", "error");
-      return;
-    }
-
-    setState((prev) => ({
-      ...prev,
-      isTesting: true,
-      message: "Discovering tools...",
-      messageType: "info",
-    }));
-
-    try {
-      const testResult = await testingService.testServer(result.server, result.type);
-      reloadTools(true);
-      if (testResult.success) {
-        showMessage(`Discovered ${testResult.toolCount ?? 0} tools`, "success");
-      } else {
-        showMessage(testResult.error || "Discovery failed", "error");
-      }
-    } catch (error) {
-      showMessage(error instanceof Error ? error.message : "Failed to discover tools", "error");
-    } finally {
-      setState((prev) => ({ ...prev, isTesting: false }));
-      void daemonService.refreshTools().catch(logToolRefreshError);
-    }
-  }, [
-    configService,
-    daemonService,
-    reloadTools,
-    showMessage,
-    state.serverId,
-    testingService,
-  ]);
+    setState((prev) => ({ ...prev, message: "Discovering tools...", messageType: "info" }));
+    discoverMutation.mutate(serverId);
+  };
 
   // Handle keyboard input
   useInput((input, key) => {
@@ -334,23 +339,14 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
     }
 
     // Discover tools - X
-    if (input.toLowerCase() === "x" && serverId && !state.isTesting) {
-      void discoverTools();
+    if (input.toLowerCase() === "x" && serverId && !discoverMutation.isPending) {
+      discoverTools();
       return;
     }
   });
 
-  const {
-    serverName,
-    tools,
-    currentToolIndex,
-    filter,
-    message,
-    messageType,
-    isTesting,
-    view,
-    globalIndex,
-  } = state;
+  const { serverName, tools, currentToolIndex, filter, message, messageType, view, globalIndex } =
+    state;
   const { items: globalItems, grandTotal } = buildGlobalTotals();
 
   // Global view or no server selected
@@ -442,7 +438,13 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
               : theme.colors.warning
         }
       >
-        {messageType === "success" ? "✓" : messageType === "error" ? "✗" : isTesting ? "…" : "ℹ"}{" "}
+        {messageType === "success"
+          ? "✓"
+          : messageType === "error"
+            ? "✗"
+            : discoverMutation.isPending
+              ? "…"
+              : "ℹ"}{" "}
         {message}
       </Text>
       <Text dimColor>

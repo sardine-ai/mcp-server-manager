@@ -3,6 +3,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box, Text, useInput, useApp } from "ink";
 import Spinner from "ink-spinner";
 import {
@@ -25,7 +26,7 @@ import { formatTokens } from "../shared/formatters.js";
 import { evaluateDaemonVersion } from "../shared/version-report.js";
 import type { LocalServer, RemoteServer, ServerToolFilter, Settings } from "../types/index.js";
 import { VERSION } from "../shared/version.js";
-import { getEnabledTokenTotal } from "./utils/tokenTotals.js";
+import { getEnabledTokenTotal } from "../shared/tokens.js";
 
 const log = createLogger("App");
 
@@ -68,8 +69,6 @@ interface AppState {
   screen: Screen;
   currentIndex: number;
   currentProfileIndex: number;
-  toolCounts: Map<string, number>;
-  serversNeedingAuth: Set<string>; // Remote server IDs that need authentication
   localServers: LocalServer[];
   remoteServers: RemoteServer[];
   message: string | null;
@@ -88,7 +87,6 @@ interface AppState {
   confirmDelete?: { server: LocalServer | RemoteServer; type: "local" | "remote" }; // Server pending deletion confirmation
   editTarget?: { server: LocalServer | RemoteServer; type: "local" | "remote" };
   settingsInitialKey?: keyof Settings;
-  versionInfo?: { current: string; latest: string; hasUpdate: boolean; installCommand: string };
 }
 
 interface AppProps {
@@ -99,6 +97,14 @@ function filterIndicatesAuth(filter?: ServerToolFilter): boolean {
   if (!filter?.error) return false;
   const message = filter.error.toLowerCase();
   return message.includes("auth") || message.includes("unauthorized") || message.includes("401");
+}
+
+function serverNeedsAuth(server: RemoteServer | undefined, filter?: ServerToolFilter) {
+  if (!server) return false;
+  return (
+    (server.oauth?.enabled && !getAuthService().hasValidToken(server)) ||
+    filterIndicatesAuth(filter)
+  );
 }
 
 export function App({ onExit }: AppProps): React.ReactElement {
@@ -121,8 +127,6 @@ export function App({ onExit }: AppProps): React.ReactElement {
       screen: "main",
       currentIndex: 0,
       currentProfileIndex: 0,
-      toolCounts: new Map<string, number>(),
-      serversNeedingAuth: new Set<string>(),
       localServers,
       remoteServers,
       message: null,
@@ -133,6 +137,31 @@ export function App({ onExit }: AppProps): React.ReactElement {
       editTarget: undefined,
       settingsInitialKey: undefined,
     };
+  });
+
+  const queryClient = useQueryClient();
+  const authStatuses = useQueries({
+    queries: state.remoteServers.map(({ id }) => {
+      const getStatus = () => {
+        const server = configService.getRemoteServers().find((item) => item.id === id);
+        return serverNeedsAuth(server, configService.getToolFilters()[`remote:${id}`]);
+      };
+      return {
+        queryKey: ["remote-auth-status", id],
+        queryFn: getStatus,
+        initialData: getStatus,
+        staleTime: Infinity,
+      };
+    }),
+  });
+  const serversNeedingAuth = new Set(
+    state.remoteServers.filter((_, index) => authStatuses[index].data).map((server) => server.id)
+  );
+  const { data: versionInfo } = useQuery({
+    queryKey: ["version-info"],
+    queryFn: () => getVersionService().checkForUpdate(),
+    staleTime: 60 * 60 * 1000,
+    retry: false,
   });
 
   // Refresh servers from config
@@ -180,143 +209,49 @@ export function App({ onExit }: AppProps): React.ReactElement {
     [daemonService]
   );
 
-  // Load tool counts and auth status on mount
+  const refreshAuthStatus = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["remote-auth-status"] });
+  }, [queryClient]);
+
+  const { mutate: refreshToken } = useMutation({
+    mutationFn: async (serverId: string) => {
+      const server = configService.getRemoteServers().find((item) => item.id === serverId);
+      const authService = getAuthService();
+      if (!server?.oauth?.enabled || !authService.isRefreshable(server)) return;
+      try {
+        await authService.getValidToken(server);
+      } catch (error) {
+        log.error(`Failed to refresh authentication for ${server.name}:`, error);
+      }
+    },
+    onSettled: refreshAuthStatus,
+    retry: false,
+  });
+
   useEffect(() => {
     let isMounted = true;
-
-    const loadToolCountsAndAuthStatus = async (): Promise<void> => {
-      const testingService = getTestingService();
-      const authService = getAuthService();
-
-      // First try to load from cached tool filters
-      const toolFilters = configService.getToolFilters();
-      const newToolCounts = new Map<string, number>();
-
-      for (const server of state.localServers) {
-        const filter = toolFilters[server.id];
-        if (filter?.allTools) {
-          newToolCounts.set(server.id, filter.allTools.length);
-        }
+    const updateAuthStatus = () => {
+      refreshAuthStatus();
+      for (const server of configService.getRemoteServers()) {
+        if (!server.oauth?.enabled || !getAuthService().isRefreshable(server)) continue;
+        refreshToken(server.id);
       }
+    };
 
-      for (const server of state.remoteServers) {
-        const filter = toolFilters[`remote:${server.id}`];
-        if (filter?.allTools) {
-          newToolCounts.set(`remote:${server.id}`, filter.allTools.length);
-        }
-      }
-
-      // Check which remote servers need authentication
-      const needsAuth = new Set<string>();
-      for (const server of state.remoteServers) {
-        const filter = toolFilters[`remote:${server.id}`];
-        if (server.oauth?.enabled) {
-          if (!authService.hasValidToken(server) || filterIndicatesAuth(filter)) {
-            needsAuth.add(server.id);
-          }
-          if (authService.isRefreshable(server)) {
-            authService.getValidToken(server).then((refreshed) => {
-              if (refreshed && isMounted) {
-                setState((prev) => {
-                  const newNeedsAuth = new Set(prev.serversNeedingAuth);
-                  newNeedsAuth.delete(server.id);
-                  return { ...prev, serversNeedingAuth: newNeedsAuth };
-                });
-              }
-            });
-          }
-        } else if (filterIndicatesAuth(filter)) {
-          needsAuth.add(server.id);
-        }
-      }
-
+    const loadServerStatus = async () => {
+      updateAuthStatus();
+      await getTestingService().autoTestUnknownServers();
       if (!isMounted) return;
-      setState((prev) => ({ ...prev, toolCounts: newToolCounts, serversNeedingAuth: needsAuth }));
-
-      // Auto-test unknown servers in background
-      await testingService.autoTestUnknownServers();
-
-      if (!isMounted) return;
-
-      // Reload tool counts after testing
-      const updatedFilters = configService.getToolFilters();
-      const finalToolCounts = new Map<string, number>();
-
-      for (const server of state.localServers) {
-        const filter = updatedFilters[server.id];
-        if (filter?.allTools) {
-          finalToolCounts.set(server.id, filter.allTools.length);
-        }
-      }
-
-      for (const server of state.remoteServers) {
-        const filter = updatedFilters[`remote:${server.id}`];
-        if (filter?.allTools) {
-          finalToolCounts.set(`remote:${server.id}`, filter.allTools.length);
-        }
-      }
-
-      // Re-check auth status after testing
-      const finalNeedsAuth = new Set<string>();
-      for (const server of state.remoteServers) {
-        const filter = updatedFilters[`remote:${server.id}`];
-        if (server.oauth?.enabled) {
-          if (authService.isRefreshable(server)) {
-            authService.getValidToken(server).then((refreshed) => {
-              if (refreshed && isMounted) {
-                setState((prev) => {
-                  const newNeedsAuth = new Set(prev.serversNeedingAuth);
-                  newNeedsAuth.delete(server.id);
-                  return { ...prev, serversNeedingAuth: newNeedsAuth };
-                });
-              }
-            });
-          } else if (!authService.hasValidToken(server)) {
-            finalNeedsAuth.add(server.id);
-          }
-        } else if (filterIndicatesAuth(filter)) {
-          finalNeedsAuth.add(server.id);
-        }
-      }
-
-      if (!isMounted) return;
-      setState((prev) => ({
-        ...prev,
-        toolCounts: finalToolCounts,
-        serversNeedingAuth: finalNeedsAuth,
-      }));
+      refreshServers();
+      updateAuthStatus();
       refreshDaemonIfRunning("auto-testing servers");
     };
 
-    loadToolCountsAndAuthStatus();
-
+    void loadServerStatus();
     return () => {
       isMounted = false;
     };
-  }, [refreshDaemonIfRunning]);
-
-  // Check for version updates on mount
-  useEffect(() => {
-    let isMounted = true;
-
-    const checkVersion = async (): Promise<void> => {
-      const versionService = getVersionService();
-      try {
-        const versionInfo = await versionService.checkForUpdate();
-        if (isMounted && versionInfo.hasUpdate) {
-          setState((prev) => ({ ...prev, versionInfo }));
-        }
-      } catch (error) {
-        log.debug("Failed to check version:", error);
-      }
-    };
-
-    checkVersion();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  }, [configService, refreshAuthStatus, refreshDaemonIfRunning, refreshServers, refreshToken]);
 
   // Create unified server list
   const unifiedServers = React.useMemo((): UnifiedServer[] => {
@@ -341,23 +276,6 @@ export function App({ onExit }: AppProps): React.ReactElement {
     }
     return { server: null, type: "local" };
   }, [state.currentIndex, unifiedServers]);
-
-  // Refresh auth status for all remote servers
-  const refreshAuthStatus = useCallback(() => {
-    const authService = getAuthService();
-    const toolFilters = configService.getToolFilters();
-    const needsAuth = new Set<string>();
-    for (const server of state.remoteServers) {
-      if (
-        server.oauth?.enabled &&
-        (!authService.hasValidToken(server) ||
-          filterIndicatesAuth(toolFilters[`remote:${server.id}`]))
-      ) {
-        needsAuth.add(server.id);
-      }
-    }
-    setState((prev) => ({ ...prev, serversNeedingAuth: needsAuth }));
-  }, [state.remoteServers]);
 
   // Navigate back to main screen
   const goBack = useCallback(() => {
@@ -827,15 +745,8 @@ export function App({ onExit }: AppProps): React.ReactElement {
         onBack={goBack}
         serverId={state.authServerId}
         onAuthComplete={(serverId, success) => {
-          if (success) {
-            showMessage(`${serverId} authenticated`, "success");
-            // Remove from serversNeedingAuth
-            setState((prev) => {
-              const newNeedsAuth = new Set(prev.serversNeedingAuth);
-              newNeedsAuth.delete(serverId);
-              return { ...prev, serversNeedingAuth: newNeedsAuth };
-            });
-          }
+          if (success) showMessage(`${serverId} authenticated`, "success");
+          refreshAuthStatus();
         }}
       />
     );
@@ -985,12 +896,12 @@ export function App({ onExit }: AppProps): React.ReactElement {
       </Box>
 
       {/* Version update banner */}
-      {state.versionInfo?.hasUpdate && (
+      {versionInfo?.hasUpdate && (
         <Box marginX={contentMargin} marginTop={1}>
           <VersionBanner
-            currentVersion={state.versionInfo.current}
-            latestVersion={state.versionInfo.latest}
-            installCommand={state.versionInfo.installCommand}
+            currentVersion={versionInfo.current}
+            latestVersion={versionInfo.latest}
+            installCommand={versionInfo.installCommand}
           />
         </Box>
       )}
@@ -1065,8 +976,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
                       const tokenTotal = getEnabledTokenTotal(filter);
                       const tokenLabel =
                         tokenTotal !== null ? `${formatTokens(tokenTotal)} tokens` : "— tokens";
-                      const needsAuth =
-                        type === "remote" && state.serversNeedingAuth.has(server.id);
+                      const needsAuth = type === "remote" && serversNeedingAuth.has(server.id);
                       const serverType =
                         type === "local" ? "stdio" : (server as RemoteServer).type || "http";
 

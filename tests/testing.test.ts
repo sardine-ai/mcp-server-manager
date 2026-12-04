@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+/* global Headers */
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "fs";
 import path from "path";
 import os from "os";
 import { TestingService, resetTestingService } from "../src/services/testing.service.js";
 import { ConfigService, resetConfigService } from "../src/services/config.service.js";
+import { mockMcpFetch } from "./fixtures/mock-mcp-fetch.js";
 
 // Test directory setup
 const testConfigDir = path.join(os.tmpdir(), "mcpsm-testing-test-" + Date.now());
@@ -153,24 +155,7 @@ describe("TestingService", () => {
     });
 
     it("should send custom headers with remote HTTP server requests", async () => {
-      const mockFetch = vi.fn();
-      mockFetch
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new globalThis.Headers(),
-          json: async () => ({ result: {} }),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new globalThis.Headers({ "content-type": "application/json" }),
-          json: async () => ({
-            result: {
-              tools: [{ name: "ask_question", description: "Ask Devin a question" }],
-            },
-          }),
-        });
+      const mockFetch = mockMcpFetch([{ name: "ask_question", description: "Ask a question" }]);
 
       const originalFetch = globalThis.fetch;
       globalThis.fetch = mockFetch;
@@ -190,15 +175,13 @@ describe("TestingService", () => {
         const result = await testingService.testRemoteServer(server);
 
         expect(result.success).toBe(true);
-        expect(mockFetch).toHaveBeenCalledTimes(2);
-        expect(mockFetch.mock.calls[0][1].headers).toMatchObject({
-          Authorization: "Bearer devin-token",
-          "X-Org-Id": "org_JVU8h2dxO575yI66",
-        });
-        expect(mockFetch.mock.calls[1][1].headers).toMatchObject({
-          Authorization: "Bearer devin-token",
-          "X-Org-Id": "org_JVU8h2dxO575yI66",
-        });
+        const posts = mockFetch.mock.calls.filter(([, init]) => init?.method === "POST");
+        expect(posts).toHaveLength(3);
+        for (const [, init] of posts) {
+          const headers = new Headers(init?.headers);
+          expect(headers.get("authorization")).toBe("Bearer devin-token");
+          expect(headers.get("x-org-id")).toBe("org_JVU8h2dxO575yI66");
+        }
       } finally {
         globalThis.fetch = originalFetch;
       }
@@ -246,29 +229,11 @@ describe("TestingService", () => {
       new ConfigService(testConfigDir);
       testingService = new TestingService();
 
-      // Mock fetch to return a successful response with tools
-      const mockFetch = vi.fn();
-      mockFetch
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new globalThis.Headers(),
-          json: async () => ({ result: {} }),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new globalThis.Headers({ "content-type": "application/json" }),
-          json: async () => ({
-            result: {
-              tools: [
-                { name: "tool1", description: "Tool 1" },
-                { name: "tool2", description: "Tool 2" },
-                { name: "tool3", description: "Tool 3" },
-              ],
-            },
-          }),
-        });
+      const mockFetch = mockMcpFetch([
+        { name: "tool1", description: "Tool 1" },
+        { name: "tool2", description: "Tool 2" },
+        { name: "tool3", description: "Tool 3" },
+      ]);
 
       const originalFetch = globalThis.fetch;
       globalThis.fetch = mockFetch;
@@ -317,28 +282,10 @@ describe("TestingService", () => {
       new ConfigService(testConfigDir);
       testingService = new TestingService();
 
-      // Mock fetch - server now only has tool1 and tool2 (old-tool was removed)
-      const mockFetch = vi.fn();
-      mockFetch
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new globalThis.Headers(),
-          json: async () => ({ result: {} }),
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          headers: new globalThis.Headers({ "content-type": "application/json" }),
-          json: async () => ({
-            result: {
-              tools: [
-                { name: "tool1", description: "Tool 1" },
-                { name: "tool2", description: "Tool 2" },
-              ],
-            },
-          }),
-        });
+      const mockFetch = mockMcpFetch([
+        { name: "tool1", description: "Tool 1" },
+        { name: "tool2", description: "Tool 2" },
+      ]);
 
       const originalFetch = globalThis.fetch;
       globalThis.fetch = mockFetch;

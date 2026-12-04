@@ -64,7 +64,7 @@ export class ClientService {
   /** Get config path for a client on current platform */
   getClientConfigPath(clientId: ClientId): string | null {
     const strategy = this.getStrategy(clientId);
-    return strategy?.getPrimaryConfigPath(this.getPlatform()) || null;
+    return strategy?.getEffectiveConfigPath(this.getPlatform()) || null;
   }
 
   /** Get client display name */

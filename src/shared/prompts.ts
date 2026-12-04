@@ -2,7 +2,27 @@
  * Shared prompts for CLI and TUI
  */
 
-import { colors, hideCursor, showCursor } from "./colors.js";
+import { createInterface } from "node:readline/promises";
+import { colors, c, hideCursor, showCursor } from "./colors.js";
+
+export async function confirmAction(message: string, yes: boolean) {
+  if (yes) return true;
+  if (!process.stdin.isTTY) {
+    console.log(`${c.cross} Confirmation required in non-interactive mode`);
+    console.log(`${colors.gray}Please run with --yes or -y to confirm${colors.reset}`);
+    process.exit(1);
+  }
+
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = (await prompt.question(`${message} (y/N) `)).trim().toLowerCase();
+    if (answer === "y" || answer === "yes") return true;
+    console.log(`${colors.gray}Cancelled${colors.reset}`);
+    return false;
+  } finally {
+    prompt.close();
+  }
+}
 
 /** Option for select prompts */
 export interface SelectOption<T = string> {

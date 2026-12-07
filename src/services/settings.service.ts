@@ -26,7 +26,7 @@ const SETTINGS_INFO: SettingsInfo = {
   port: {
     description: "Gateway port",
     type: "number",
-    default: 8850,
+    default: DEFAULT_SETTINGS.port,
   },
   editor: {
     description: "Preferred editor for config files",

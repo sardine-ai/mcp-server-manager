@@ -61,10 +61,10 @@ mcpsm settings set editor vim
 
 ## settings reset
 
-Reset all settings to defaults.
+Reset all settings to defaults. The command asks for confirmation in a terminal; pass `--yes` to skip it or when running non-interactively.
 
 ```bash
-mcpsm settings reset
+mcpsm settings reset [--yes]
 ```
 
 ### Default Values

@@ -157,6 +157,7 @@ describe("SettingsService", () => {
 
       // Verify defaults
       expect(settingsService.get("port")).toBe(8850);
+      expect(settingsService.getInfo().port.default).toBe(settingsService.get("port"));
       expect(settingsService.get("editor")).toBeDefined();
     });
   });

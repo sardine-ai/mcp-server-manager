@@ -5,6 +5,7 @@
 import { Command } from "commander";
 import { colors, c } from "../../shared/colors.js";
 import { outputJson } from "../../shared/formatters.js";
+import { confirmAction } from "../../shared/prompts.js";
 import { changeGatewayPort } from "../../services/gateway-port.service.js";
 import { getSettingsService } from "../../services/settings.service.js";
 import type { Settings } from "../../types/index.js";
@@ -121,13 +122,7 @@ export function registerSettingsCommands(program: Command): void {
     .description("Reset all settings to defaults")
     .option("-y, --yes", "Confirm reset (required for non-interactive mode)")
     .action(async (options) => {
-      const isInteractive = process.stdin.isTTY;
-      if (!options.yes && !isInteractive) {
-        console.log(`${c.cross} Confirmation required in non-interactive mode`);
-        console.log(`${colors.gray}Please run with --yes or -y to confirm reset${colors.reset}`);
-        console.log(`${colors.gray}Example: mcpsm settings reset --yes${colors.reset}`);
-        process.exit(1);
-      }
+      if (!(await confirmAction("Reset all settings?", options.yes))) return;
 
       const settingsService = getSettingsService();
       const result = await changeGatewayPort(Number(settingsService.getInfo().port.default));

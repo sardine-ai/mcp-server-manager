@@ -93,10 +93,10 @@ mcpsm profile rename work "Work Servers"
 
 ## profile delete
 
-Delete a profile.
+Delete a profile. The command asks for confirmation in a terminal; pass `--yes` to skip it or when running non-interactively.
 
 ```bash
-mcpsm profile delete <name>
+mcpsm profile delete <name> [--yes]
 ```
 
 ### Example

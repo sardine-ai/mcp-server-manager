@@ -25,6 +25,14 @@ vi.mock("../../../src/services/testing.service.js", () => ({
 
 import { ToolsScreen } from "../../../src/tui/screens/ToolsScreen.js";
 
+function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 describe("ToolsScreen", () => {
   const mockOnBack = vi.fn();
 
@@ -45,6 +53,21 @@ describe("ToolsScreen", () => {
       const { lastFrame } = render(<ToolsScreen onBack={mockOnBack} />);
 
       expect(lastFrame()).toContain("No servers configured");
+    });
+
+    it("counts only enabled tools in the global token total", () => {
+      mockConfigService.getLocalServers.mockReturnValue(sampleLocalServers);
+      mockConfigService.getToolFilters.mockReturnValue({
+        server1: {
+          allTools: ["read", "delete"],
+          disabledTools: ["delete"],
+          toolsData: { read: { tokens: 10 }, delete: { tokens: 20 } },
+          totalTokens: 30,
+        },
+      });
+
+      const { lastFrame } = render(<ToolsScreen onBack={mockOnBack} />);
+      expect(lastFrame()).toContain("Total tokens: 10");
     });
   });
 
@@ -327,6 +350,124 @@ describe("ToolsScreen", () => {
         ["write"],
         false
       );
+    });
+  });
+
+  describe("Discovery", () => {
+    beforeEach(() => {
+      mockConfigService.getLocalServers.mockReturnValue(sampleLocalServers);
+      mockConfigService.getToolFilters.mockReturnValue({
+        server1: { allTools: ["alpha"], disabledTools: [] },
+        server2: { allTools: ["beta"], disabledTools: [] },
+      });
+      mockConfigService.findServer.mockReturnValue({
+        server: sampleLocalServers[0],
+        type: "local",
+      });
+    });
+
+    it("shows progress and ignores repeated X while discovery runs", async () => {
+      const discovery = createDeferred<{ success: boolean; toolCount?: number }>();
+      mockTestingService.testServer.mockImplementationOnce(() => discovery.promise);
+      const { stdin, lastFrame } = render(
+        <ToolsScreen onBack={mockOnBack} initialServerId="server1" />
+      );
+
+      stdin.write("x");
+      await waitForStateUpdate();
+      stdin.write("x");
+      await waitForStateUpdate();
+
+      expect(lastFrame()).toContain("Discovering tools...");
+      expect(mockTestingService.testServer).toHaveBeenCalledOnce();
+
+      discovery.resolve({ success: true, toolCount: 1 });
+      await waitForStateUpdate();
+    });
+
+    it("reports discovered tools and refreshes the daemon", async () => {
+      mockTestingService.testServer.mockImplementationOnce(async () => ({
+        success: true,
+        toolCount: 2,
+      }));
+      const { stdin, lastFrame } = render(
+        <ToolsScreen onBack={mockOnBack} initialServerId="server1" />
+      );
+
+      stdin.write("x");
+      await waitForStateUpdate();
+
+      expect(mockTestingService.testServer).toHaveBeenCalledWith(sampleLocalServers[0], "local");
+      expect(lastFrame()).toContain("Discovered 2 tools");
+      expect(mockDaemonService.refreshTools).toHaveBeenCalledOnce();
+    });
+
+    it("does not refresh the daemon when the selected server is missing", async () => {
+      mockConfigService.findServer.mockReturnValue(undefined);
+      const { stdin, lastFrame } = render(
+        <ToolsScreen onBack={mockOnBack} initialServerId="server1" />
+      );
+      stdin.write("x");
+      await waitForStateUpdate();
+      expect(lastFrame()).toContain("Server not found");
+      expect(mockDaemonService.refreshTools).not.toHaveBeenCalled();
+    });
+
+    it("shows the error returned by a failed discovery and refreshes the daemon", async () => {
+      mockTestingService.testServer.mockImplementationOnce(async () => ({
+        success: false,
+        error: "Connection refused",
+      }));
+      const { stdin, lastFrame } = render(
+        <ToolsScreen onBack={mockOnBack} initialServerId="server1" />
+      );
+
+      stdin.write("x");
+      await waitForStateUpdate();
+
+      expect(lastFrame()).toContain("Connection refused");
+      expect(mockDaemonService.refreshTools).toHaveBeenCalledOnce();
+    });
+
+    it("shows the error thrown by discovery and refreshes the daemon", async () => {
+      mockTestingService.testServer.mockRejectedValueOnce(new Error("Spawn failed"));
+      const { stdin, lastFrame } = render(
+        <ToolsScreen onBack={mockOnBack} initialServerId="server1" />
+      );
+
+      stdin.write("x");
+      await waitForStateUpdate();
+
+      expect(lastFrame()).toContain("Spawn failed");
+      expect(mockDaemonService.refreshTools).toHaveBeenCalledOnce();
+    });
+
+    it("does not apply the previous server's tools when another server is opened during discovery", async () => {
+      const discovery = createDeferred<{ success: boolean; toolCount?: number }>();
+      mockTestingService.testServer.mockImplementationOnce(() => discovery.promise);
+      const { stdin, lastFrame } = render(
+        <ToolsScreen onBack={mockOnBack} initialServerId="server1" />
+      );
+
+      stdin.write("x");
+      await waitForStateUpdate();
+      stdin.write("g");
+      await waitForStateUpdate();
+      stdin.write(KEYS.DOWN);
+      await waitForStateUpdate();
+      stdin.write(KEYS.ENTER);
+      await waitForStateUpdate();
+
+      mockConfigService.getToolFilters.mockReturnValue({
+        server1: { allTools: ["alpha", "gamma"], disabledTools: [] },
+        server2: { allTools: ["beta"], disabledTools: [] },
+      });
+      discovery.resolve({ success: true, toolCount: 2 });
+      await waitForStateUpdate();
+
+      expect(lastFrame()).toContain("beta");
+      expect(lastFrame()).not.toContain("gamma");
+      expect(lastFrame()).not.toContain("Discovered 2 tools");
     });
   });
 

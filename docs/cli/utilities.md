@@ -4,7 +4,7 @@ Miscellaneous utility commands.
 
 ## tokens
 
-Show MCP token usage summary.
+Show MCP token usage summary. Totals include enabled tools only when per-tool data is available; older aggregate-only data is shown as stored. Detailed output includes disabled tools and marks them as disabled. With `--detailed --json`, each tool has an `enabled` field.
 
 ```bash
 mcpsm tokens [options]

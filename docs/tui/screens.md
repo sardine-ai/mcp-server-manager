@@ -202,7 +202,7 @@ When you change the port setting:
 
 **Shortcut:** `T` (from main menu)
 
-Configure which tools are enabled per server.
+Configure which tools are enabled per server. Discovery validates MCP responses and uses the same HTTP redirect policy as gateway connections.
 
 ```
 Tools for deepwiki:
@@ -220,8 +220,8 @@ Tools for deepwiki:
 
 - View all available tools per server
 - See tool descriptions and per-tool token counts
-- Get the server's total token usage directly in the footer
-- Global token dashboard across all servers
+- Get enabled-tool token usage directly in the footer
+- Global enabled-tool token dashboard across all servers
 - Enable/disable individual tools
 - Bulk enable/disable
 - Badges for read-only, destructive and idempotent tools (from the server's annotations)

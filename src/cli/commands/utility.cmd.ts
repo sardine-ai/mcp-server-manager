@@ -6,6 +6,7 @@ import { Command } from "commander";
 import { spawnSync } from "child_process";
 import { colors, c } from "../../shared/colors.js";
 import { formatTokens, outputJson } from "../../shared/formatters.js";
+import { getEnabledTokenTotal } from "../../shared/tokens.js";
 import { getConfigService } from "../../services/config.service.js";
 import { runHealthChecks } from "../../services/doctor.service.js";
 import { changeGatewayPort } from "../../services/gateway-port.service.js";
@@ -93,7 +94,7 @@ export function registerUtilityCommands(program: Command): void {
         type: string;
         totalTokens: number;
         toolCount: number;
-        tools?: Array<{ name: string; tokens: number }>;
+        tools?: Array<{ name: string; tokens: number; enabled: boolean }>;
       }
 
       const servers: ServerTokenInfo[] = [];
@@ -102,20 +103,22 @@ export function registerUtilityCommands(program: Command): void {
       // Process local servers
       for (const server of localServers) {
         const filter = toolFilters[server.id];
-        if (!filter?.toolsData) continue;
+        const totalTokens = getEnabledTokenTotal(filter);
+        if (!filter || totalTokens === null) continue;
 
         const serverInfo: ServerTokenInfo = {
           name: server.name,
           id: server.id,
           type: "stdio",
-          totalTokens: filter.totalTokens || 0,
+          totalTokens,
           toolCount: filter.allTools?.length || 0,
         };
 
-        if (options.detailed) {
+        if (options.detailed && filter.toolsData) {
           serverInfo.tools = Object.entries(filter.toolsData).map(([name, data]) => ({
             name,
             tokens: data.tokens || 0,
+            enabled: !filter.disabledTools?.includes(name),
           }));
         }
 
@@ -126,20 +129,22 @@ export function registerUtilityCommands(program: Command): void {
       // Process remote servers
       for (const server of remoteServers) {
         const filter = toolFilters[`remote:${server.id}`];
-        if (!filter?.toolsData) continue;
+        const totalTokens = getEnabledTokenTotal(filter);
+        if (!filter || totalTokens === null) continue;
 
         const serverInfo: ServerTokenInfo = {
           name: server.name,
           id: server.id,
           type: server.type,
-          totalTokens: filter.totalTokens || 0,
+          totalTokens,
           toolCount: filter.allTools?.length || 0,
         };
 
-        if (options.detailed) {
+        if (options.detailed && filter.toolsData) {
           serverInfo.tools = Object.entries(filter.toolsData).map(([name, data]) => ({
             name,
             tokens: data.tokens || 0,
+            enabled: !filter.disabledTools?.includes(name),
           }));
         }
 
@@ -171,7 +176,7 @@ export function registerUtilityCommands(program: Command): void {
         if (options.detailed && server.tools) {
           for (const tool of server.tools.sort((a, b) => b.tokens - a.tokens)) {
             console.log(
-              `  ${colors.gray}${tool.name}${colors.reset}: ${formatTokens(tool.tokens)}`
+              `  ${colors.gray}${tool.name}${colors.reset}: ${formatTokens(tool.tokens)}${tool.enabled ? "" : " (disabled)"}`
             );
           }
         }

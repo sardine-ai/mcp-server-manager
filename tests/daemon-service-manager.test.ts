@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { pathToFileURL } from "node:url";
 
 const execSync = vi.hoisted(() => vi.fn((_command: string, _options?: unknown) => ""));
 const spawn = vi.hoisted(() => vi.fn(() => ({ pid: 4321, unref: vi.fn() })));
@@ -11,7 +12,7 @@ vi.mock("child_process", async (importOriginal) => ({
   spawn,
 }));
 
-import { DaemonService } from "../src/services/daemon.service.js";
+import { DaemonService, resolveDaemonCliPath } from "../src/services/daemon.service.js";
 import { resetConfigService } from "../src/services/config.service.js";
 
 const LABEL = /^launchctl (bootout|kickstart) gui\/-?\d+\/com\.mcpsm\.gateway$/;
@@ -119,11 +120,13 @@ describe("Daemon start/stop with auto-start installed", () => {
     expect(commands().filter((c) => c.startsWith("launchctl"))).toEqual([]);
   });
 
-  it("passes an explicit selection to the spawned gateway", async () => {
+  it("passes explicit selections to the shell as literal arguments", async () => {
     const other = serviceFor("other");
-    expect(await other.startDaemon(["fs", "git"])).toEqual({ success: true, pid: 4321 });
-    const fullCommand = spawn.mock.calls[0][1][2] as string;
-    expect(fullCommand).toContain('daemon start --foreground "fs" "git"');
+    const selection = ["fs", '$(touch /tmp/unwanted) "quoted"'];
+    expect(await other.startDaemon(selection)).toEqual({ success: true, pid: 4321 });
+    const args = spawn.mock.calls[0][1];
+    expect(args[2]).toBe('export PATH="$1:$PATH"; shift; exec "$@"');
+    expect(args.slice(-5)).toEqual(["daemon", "start", "--foreground", ...selection]);
     expect(spawn).toHaveBeenCalledOnce();
   });
 
@@ -160,5 +163,59 @@ describe("Daemon start/stop with auto-start installed", () => {
     expect(spawn).not.toHaveBeenCalled();
     expect(await service.stopDaemon()).toEqual({ success: true });
     expect(commands()).toContain("systemctl --user stop mcpsm");
+  });
+
+  it("escapes launchd paths while retaining service ownership", async () => {
+    const special = serviceFor("config & <special>");
+    enableOn(special, "darwin");
+    const plist = fs.readFileSync(
+      path.join(root, "Library/LaunchAgents/com.mcpsm.gateway.plist"),
+      "utf8"
+    );
+    expect(plist).toContain("config &amp; &lt;special&gt;");
+    expect(await special.stopDaemon()).toEqual({ success: true });
+    expect(commands().some((command) => command.includes("launchctl bootout"))).toBe(true);
+  });
+
+  it("quotes systemd paths and escapes percent specifiers", async () => {
+    const special = serviceFor('config % $ "quoted"');
+    const execPath = process.execPath;
+    Object.defineProperty(process, "execPath", {
+      value: '/tmp/node $name%" path',
+      configurable: true,
+    });
+    try {
+      enableOn(special, "linux");
+    } finally {
+      Object.defineProperty(process, "execPath", { value: execPath, configurable: true });
+    }
+    const unit = fs.readFileSync(path.join(root, ".config/systemd/user/mcpsm.service"), "utf8");
+    expect(unit).toContain('ExecStart=:"/tmp/node $name%%\\" path" ');
+    expect(unit).toContain('config %% $ \\"quoted\\"');
+    expect(await special.stopDaemon()).toEqual({ success: true });
+    expect(commands()).toContain("systemctl --user stop mcpsm");
+  });
+});
+
+describe("daemon CLI path resolution", () => {
+  it("resolves decoded paths for source and bundled entries", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcpsm path % "));
+    try {
+      const bin = path.join(root, "bin", "cli.js");
+      const dist = path.join(root, "dist", "cli", "index.js");
+      fs.mkdirSync(path.dirname(bin), { recursive: true });
+      fs.writeFileSync(bin, "");
+      const entries = ["src/services/daemon.service.ts", "dist/cli/index.js", "dist/index.js"];
+      for (const entry of entries) {
+        expect(resolveDaemonCliPath(pathToFileURL(path.join(root, entry)).href)).toBe(bin);
+      }
+      fs.mkdirSync(path.dirname(dist), { recursive: true });
+      fs.writeFileSync(dist, "");
+      for (const entry of entries) {
+        expect(resolveDaemonCliPath(pathToFileURL(path.join(root, entry)).href)).toBe(dist);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

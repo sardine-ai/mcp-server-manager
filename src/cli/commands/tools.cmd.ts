@@ -12,6 +12,7 @@ import { getConfigService } from "../../services/config.service.js";
 import { getTestingService } from "../../services/testing.service.js";
 import { getDaemonService } from "../../services/daemon.service.js";
 import { setToolAvailability } from "../../services/tool-availability.service.js";
+import { formatServerEvent, readServerEvents } from "../../shared/server-events.js";
 
 /** Tool names for the --read-only/--destructive flags, or null when neither flag is set */
 function getGroupToolNames(
@@ -220,6 +221,44 @@ export function registerToolsCommands(program: Command): void {
       } else {
         console.log(`${c.cross} Failed to discover tools: ${testResult.error}`);
         process.exit(1);
+      }
+    });
+
+  // Show server event logs
+  tools
+    .command("logs <server>")
+    .description("Show recent auth, test, and gateway logs for a server")
+    .option("-n, --lines <number>", "Number of lines to show", "30")
+    .option("--json", "Output in JSON format")
+    .action((serverNameOrId: string, options) => {
+      const configService = getConfigService();
+      const result = configService.findServer(serverNameOrId);
+      if (!result) {
+        console.log(`${c.cross} Server '${serverNameOrId}' not found`);
+        process.exit(1);
+      }
+
+      const { server, type } = result;
+      const filterId = configService.getFilterId(server.id, type);
+      const lines = Number.parseInt(options.lines || "30", 10);
+      const events = readServerEvents(
+        configService.getPaths().configDir,
+        filterId,
+        Number.isNaN(lines) ? 30 : Math.max(1, lines)
+      );
+
+      if (options.json) {
+        outputJson(events);
+        return;
+      }
+
+      if (events.length === 0) {
+        console.log(`${colors.gray}No logs recorded for '${server.name}'.${colors.reset}`);
+        return;
+      }
+
+      for (const event of events) {
+        console.log(formatServerEvent(event));
       }
     });
 

@@ -98,6 +98,31 @@ This:
 
 ---
 
+## tools logs
+
+Show recent auth, test, and gateway events for a server.
+
+```bash
+mcpsm tools logs <server> [options]
+```
+
+### Options
+
+| Option              | Description                  |
+| ------------------- | ---------------------------- |
+| `-n, --lines <num>` | Number of lines to show (30) |
+| `--json`            | Output in JSON format        |
+
+### Example
+
+```bash
+mcpsm tools logs notion --lines 20
+```
+
+Server events are stored in `~/.mcp-manager/logs/server-events.jsonl`. OAuth events do not include token values.
+
+---
+
 ## tools enable
 
 Enable tool(s) for a server.

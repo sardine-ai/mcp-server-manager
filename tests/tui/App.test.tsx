@@ -55,12 +55,20 @@ vi.mock("../../src/shared/formatters.js", () => ({
   outputJson: vi.fn(),
 }));
 
+vi.mock("../../src/shared/server-events.js", () => ({
+  readLatestAuthEvents: vi.fn(() => new Map()),
+}));
+
+import { readLatestAuthEvents } from "../../src/shared/server-events.js";
 import { App } from "../../src/tui/App.js";
+
+const mockReadLatestAuthEvents = vi.mocked(readLatestAuthEvents);
 import { VERSION } from "../../src/shared/version.js";
 
 describe("App Component", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockReadLatestAuthEvents.mockReturnValue(new Map());
     mockConfigService.getLocalServers.mockReturnValue([]);
     mockConfigService.getRemoteServers.mockReturnValue([]);
   });
@@ -142,6 +150,28 @@ describe("App Component", () => {
 
       // Default profile has "include all" semantics (empty arrays), so all servers show checked
       expect(lastFrame()).toContain("[✓]");
+    });
+
+    it("should show the latest auth error on the server line", () => {
+      mockReadLatestAuthEvents.mockReturnValue(
+        new Map([
+          [
+            "remote:remote1",
+            {
+              timestamp: "2026-12-07T10:00:00.000Z",
+              serverId: "remote:remote1",
+              source: "auth" as const,
+              level: "error" as const,
+              message: "OAuth refresh failed: invalid_grant (HTTP 400)",
+            },
+          ],
+        ])
+      );
+
+      const { lastFrame } = render(<App />);
+
+      expect(lastFrame()).toContain("Remote One");
+      expect(lastFrame()).toContain("OAuth refresh failed: invalid_grant");
     });
   });
 

@@ -105,6 +105,14 @@ export const FEATURES: Feature[] = [
     requiredInTui: true,
   },
   {
+    id: "tools-logs",
+    name: "View server logs",
+    category: "tools",
+    cliCommands: ["tools logs"],
+    tuiImplementation: "ToolsScreen.tsx",
+    requiredInTui: true,
+  },
+  {
     id: "tools-enable-disable",
     name: "Enable/disable tool",
     category: "tools",

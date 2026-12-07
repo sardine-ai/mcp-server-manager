@@ -27,6 +27,7 @@ import { evaluateDaemonVersion } from "../shared/version-report.js";
 import type { LocalServer, RemoteServer, ServerToolFilter, Settings } from "../types/index.js";
 import { VERSION } from "../shared/version.js";
 import { getEnabledTokenTotal } from "../shared/tokens.js";
+import { readLatestAuthEvents } from "../shared/server-events.js";
 
 const log = createLogger("App");
 
@@ -852,6 +853,7 @@ export function App({ onExit }: AppProps): React.ReactElement {
   }
   const port = configService.getPort();
   const toolFilters = configService.getToolFilters();
+  const latestAuthEvents = readLatestAuthEvents(configService.getPaths().configDir);
   const totalTokens = (() => {
     let total = 0;
     let hasData = false;
@@ -977,6 +979,10 @@ export function App({ onExit }: AppProps): React.ReactElement {
                       const tokenLabel =
                         tokenTotal !== null ? `${formatTokens(tokenTotal)} tokens` : "— tokens";
                       const needsAuth = type === "remote" && serversNeedingAuth.has(server.id);
+                      const latestAuthEvent = latestAuthEvents.get(id);
+                      const authError =
+                        latestAuthEvent?.level === "error" ? latestAuthEvent.message : null;
+                      const serverError = authError ?? filter?.error;
                       const serverType =
                         type === "local" ? "stdio" : (server as RemoteServer).type || "http";
 
@@ -1024,14 +1030,16 @@ export function App({ onExit }: AppProps): React.ReactElement {
                           <>
                             <Text
                               color={
-                                needsAuth
-                                  ? theme.colors.serverNeedsAuth
-                                  : !isEnabled
-                                    ? theme.colors.disabled
-                                    : theme.colors.serverStatus
+                                serverError
+                                  ? theme.colors.serverStatusError
+                                  : needsAuth
+                                    ? theme.colors.serverNeedsAuth
+                                    : !isEnabled
+                                      ? theme.colors.disabled
+                                      : theme.colors.serverStatus
                               }
                             >
-                              {needsAuth ? "!" : "✓"}
+                              {serverError ? "✗" : needsAuth ? "!" : "✓"}
                             </Text>
                             <Text color={metaColor}>
                               {enabledTools}/{totalTools} tools
@@ -1040,12 +1048,12 @@ export function App({ onExit }: AppProps): React.ReactElement {
                               ·
                             </Text>
                             <Text color={metaColor}>{tokenLabel}</Text>
-                            {filter?.error && (
+                            {serverError && (
                               <>
                                 <Text color={dimColor} dimColor={!isCurrent}>
                                   ·
                                 </Text>
-                                <Text color={theme.colors.serverStatusError}>{filter.error}</Text>
+                                <Text color={theme.colors.serverStatusError}>{serverError}</Text>
                               </>
                             )}
                             {needsAuth && (

@@ -115,6 +115,7 @@ All business logic is encapsulated in singleton services:
 - `tool-filters.json` - Per-server tool enable/disable settings
 - `settings.json` - App settings (includes port configuration)
 - `profiles.json` - Profile definitions
+- `logs/server-events.jsonl` - Recent per-server auth, test, and gateway events
 
 ### Client Configuration Files
 
@@ -195,7 +196,7 @@ mcpsm export                        Export server configuration
 mcpsm clients [list|connect|disconnect|open]
 mcpsm profile [list|create|clone|delete|rename|use|add|remove]
 mcpsm settings [list|get|set|reset]
-mcpsm tools [list|discover|enable|disable]
+mcpsm tools [list|discover|logs|enable|disable]
 mcpsm doctor                       Health check
 mcpsm config [--path|--dir]        Open/show config
 mcpsm tokens [-d] [--json]         Token usage
@@ -300,7 +301,7 @@ Main screen keyboard shortcuts:
 
 ### Views/Screens
 
-- `T` - Tools screen (manage tool filters and view token usage)
+- `T` - Tools screen (manage tool filters, token usage, and server logs)
 - `C` - Clients screen (connect/disconnect clients)
 - `F` - Profiles screen (manage server profiles)
   - `A` - Add new profile (with option to clone from existing)

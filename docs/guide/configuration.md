@@ -9,13 +9,14 @@ MCP Server Manager stores configuration in two main locations:
 
 All mcpsm settings are stored in `~/.mcp-manager/`:
 
-| File                | Description                               |
-| ------------------- | ----------------------------------------- |
-| `config.json`       | Server configurations (local and remote)  |
-| `tool-filters.json` | Per-server tool enable/disable settings   |
-| `settings.json`     | Application settings (port, editor, etc.) |
-| `profiles.json`     | Server profiles (grouping by context)     |
-| `clients.json`      | Client connection state cache             |
+| File                       | Description                                      |
+| -------------------------- | ------------------------------------------------ |
+| `config.json`              | Server configurations (local and remote)         |
+| `tool-filters.json`        | Per-server tool enable/disable settings          |
+| `settings.json`            | Application settings (port, editor, etc.)        |
+| `profiles.json`            | Server profiles (grouping by context)            |
+| `clients.json`             | Client connection state cache                    |
+| `logs/server-events.jsonl` | Recent per-server auth, test, and gateway events |
 
 On macOS and Linux, mcpsm creates `~/.mcp-manager/` with private directory
 permissions (`0700`) and writes mcpsm-owned JSON files with private file

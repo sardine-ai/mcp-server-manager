@@ -36,6 +36,7 @@ import {
   writePrivateFile,
   writePrivateJsonFile,
 } from "../shared/secure-storage.js";
+import { recordServerEvent } from "../shared/server-events.js";
 
 const log = createLogger("AuthService");
 
@@ -133,6 +134,15 @@ export class AuthService {
     this.loadPendingAuths();
   }
 
+  private recordAuthEvent(serverId: string, level: "info" | "error", message: string): void {
+    recordServerEvent(this.configDir, {
+      serverId: `remote:${serverId}`,
+      source: "auth",
+      level,
+      message,
+    });
+  }
+
   /** Ensure config directory exists */
   private ensureConfigDir(): void {
     ensurePrivateDirectory(this.configDir);
@@ -212,6 +222,9 @@ export class AuthService {
     log.debug(
       `OAuth credentials ${tokens ? "saved" : "removed"} for ${serverId} (pid=${process.pid}, expiresAt=${tokens?.expiresAt ?? "none"})`
     );
+    if (tokens) {
+      this.recordAuthEvent(serverId, "info", "OAuth credentials saved");
+    }
     return true;
   }
 
@@ -956,6 +969,11 @@ export class AuthService {
       // Discover auth server to get token endpoint
       const discovery = await this.discoverAuthServer(server);
       if (!discovery) {
+        this.recordAuthEvent(
+          server.id,
+          "error",
+          "OAuth refresh failed: authorization server discovery failed"
+        );
         return null;
       }
 
@@ -994,6 +1012,8 @@ export class AuthService {
           /^[a-z_]{1,64}$/.test(failure.error)
             ? failure.error
             : "unknown";
+        const message = `OAuth refresh failed: ${oauthError} (HTTP ${response.status})`;
+        this.recordAuthEvent(server.id, "error", message);
         log.warn(
           `OAuth refresh failed for ${server.id} (pid=${process.pid}, status=${response.status}, error=${oauthError})`
         );
@@ -1022,6 +1042,8 @@ export class AuthService {
 
       return newTokens;
     } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      this.recordAuthEvent(server.id, "error", `OAuth refresh failed: ${message}`);
       log.debug("Error refreshing token:", error);
       return null;
     }

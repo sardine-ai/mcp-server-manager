@@ -16,6 +16,7 @@ import { formatTokens } from "../../shared/formatters.js";
 import { getToolBadges, getToolNamesByKind } from "../../shared/toolAnnotations.js";
 import type { ToolKind } from "../../shared/toolAnnotations.js";
 import { getEnabledTokenTotal } from "../../shared/tokens.js";
+import { formatServerEvent, readServerEvents } from "../../shared/server-events.js";
 import { useTheme } from "../theme/index.js";
 
 interface ToolsScreenProps {
@@ -31,7 +32,8 @@ interface ToolsState {
   currentToolIndex: number;
   message: string | null;
   messageType: "success" | "error" | "info";
-  view: "server" | "global";
+  view: "server" | "global" | "logs";
+  logsReturnView: "server" | "global";
   globalIndex: number;
 }
 
@@ -104,6 +106,7 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
       message: null,
       messageType: "info",
       view: serverId ? "server" : "global",
+      logsReturnView: "server",
       globalIndex: 0,
     };
   });
@@ -232,6 +235,13 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
     const { items: globalItems } = buildGlobalTotals();
     const rows = buildRows(state.filter);
 
+    if (view === "logs") {
+      if (input === "q" || key.escape || key.return) {
+        setState((prev) => ({ ...prev, view: prev.logsReturnView, message: null }));
+      }
+      return;
+    }
+
     // Quit / Back
     if (input === "q" || key.escape) {
       onBack();
@@ -270,21 +280,31 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
         return;
       }
 
-      if (key.return) {
+      const selectItem = (targetView: "server" | "logs") => {
         const item = globalItems[state.globalIndex] || globalItems[0];
-        if (item) {
-          const toolFilters = configService.getToolFilters();
-          const filter = toolFilters[item.id] || null;
-          setState((prev) => ({
-            ...prev,
-            serverId: item.id,
-            serverName: item.name,
-            filter,
-            tools: filter?.allTools || [],
-            currentToolIndex: 0,
-            view: "server",
-          }));
-        }
+        if (!item) return;
+
+        const toolFilters = configService.getToolFilters();
+        const filter = toolFilters[item.id] || null;
+        setState((prev) => ({
+          ...prev,
+          serverId: item.id,
+          serverName: item.name,
+          filter,
+          tools: filter?.allTools || [],
+          currentToolIndex: 0,
+          view: targetView,
+          logsReturnView: targetView === "logs" ? "global" : prev.logsReturnView,
+        }));
+      };
+
+      if (key.return) {
+        selectItem("server");
+        return;
+      }
+
+      if (input.toLowerCase() === "l") {
+        selectItem("logs");
         return;
       }
 
@@ -343,17 +363,48 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
       discoverTools();
       return;
     }
+
+    // View server logs - L
+    if (input.toLowerCase() === "l" && serverId) {
+      setState((prev) => ({ ...prev, view: "logs", logsReturnView: "server", message: null }));
+      return;
+    }
   });
 
   const { serverName, tools, currentToolIndex, filter, message, messageType, view, globalIndex } =
     state;
   const { items: globalItems, grandTotal } = buildGlobalTotals();
 
+  if (view === "logs") {
+    const events = readServerEvents(configService.getPaths().configDir, state.serverId, 30);
+
+    return (
+      <ScreenLayout
+        title={`Logs: ${serverName}`}
+        shortcuts={[{ key: "ESC", label: "Back" }]}
+        highlightedView="T"
+      >
+        <Box flexDirection="column" paddingY={1}>
+          {events.length === 0 ? (
+            <Text dimColor>No logs recorded for this server.</Text>
+          ) : (
+            events.map((event, index) => (
+              <Text key={index} color={event.level === "error" ? theme.colors.error : undefined}>
+                {formatServerEvent(event)}
+              </Text>
+            ))
+          )}
+        </Box>
+      </ScreenLayout>
+    );
+  }
+
   // Global view or no server selected
   if (view === "global" || !state.serverId) {
     const toolsMenuSections = createMenuSections({
       actions: [
         { key: "Enter", label: "View server tools" },
+        { key: "L", label: "View server logs" },
         { key: "G", label: "Toggle global/server" },
       ],
       showData: false,
@@ -420,6 +471,7 @@ export function ToolsScreen({ onBack, initialServerId }: ToolsScreenProps): Reac
       { key: "A", label: "Enable all" },
       { key: "N", label: "Disable all" },
       { key: "X", label: "Discover tools" },
+      { key: "L", label: "View logs" },
       { key: "G", label: "Global tokens" },
     ],
     showData: false,

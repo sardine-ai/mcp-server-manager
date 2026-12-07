@@ -53,9 +53,10 @@ Remote servers connect over HTTP or Server-Sent Events (SSE).
 | Indicator     | Meaning                           |
 | ------------- | --------------------------------- |
 | `→`           | Currently selected (cursor)       |
-| `☑`          | Server selected/enabled           |
+| `☑`           | Server selected/enabled           |
 | `☐`           | Server not selected/disabled      |
-| `✔`          | Server tested and working         |
+| `✔`           | Server tested and working         |
+| `✗`           | Latest server test or auth error  |
 | `11 tools`    | Number of available tools         |
 | `4.2k tokens` | Estimated token usage             |
 | Gray text     | Server disabled or not yet tested |
@@ -135,7 +136,7 @@ Your server selection is saved automatically. Next time you launch:
 
 From the main screen, you can access different management screens with consistent keyboard navigation:
 
-- **Tools** (`T`) - Manage tool filtering per server and view per-tool token usage/totals
+- **Tools** (`T`) - Manage tool filtering, token usage, and recent server logs
 - **Clients** (`C`) - Connect/disconnect MCP clients
 - **Profiles** (`F`) - Manage server profiles
 - **Settings** (`G`) - Configure application settings

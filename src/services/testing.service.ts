@@ -24,8 +24,20 @@ import { getConfigService } from "./config.service.js";
 import { getAuthService } from "./auth.service.js";
 import { getEnvironmentService } from "./environment.service.js";
 import { createLogger } from "../shared/logger.js";
+import { recordServerEvent } from "../shared/server-events.js";
 
 const log = createLogger("TestingService");
+
+function recordTestingEvent(filterId: string, level: "info" | "error", message: string): void {
+  try {
+    recordServerEvent(getConfigService().getPaths().configDir, {
+      serverId: filterId,
+      source: "test",
+      level,
+      message,
+    });
+  } catch {}
+}
 
 /** Extended test result with auth info */
 export interface ExtendedServerTestResult extends ServerTestResult {
@@ -110,6 +122,7 @@ export class TestingService {
     }
 
     if (error) {
+      recordTestingEvent(filterId, "error", error);
       configService.setServerToolFilter(filterId, {
         ...filter,
         error,
@@ -135,6 +148,8 @@ export class TestingService {
     const preservedDisabledTools = (filter.disabledTools || []).filter((t) =>
       toolNames.includes(t)
     );
+
+    recordTestingEvent(filterId, "info", `Discovered ${toolNames.length} tools`);
 
     configService.setServerToolFilter(filterId, {
       allTools: toolNames,

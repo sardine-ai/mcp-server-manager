@@ -108,8 +108,10 @@ OAuth tokens are stored as local JSON in:
 
 Each token update reads the latest file and changes only that server's entry.
 Refresh results are discarded if the server's credentials changed during the request.
-OAuth logs include the server ID, process ID, expiry time, and refresh failure status
-and error code, without token values. Daemon logs are in `~/.mcp-manager/logs/gateway.log`.
+OAuth refresh results are recorded as server events with the failure status and error code,
+without token values. View them with `mcpsm tools logs <server>` or press `T` then `L` in the TUI.
+Server events are in `~/.mcp-manager/logs/server-events.jsonl`; daemon logs are in
+`~/.mcp-manager/logs/gateway.log`.
 
 On macOS and Linux, mcpsm creates the config directory with `0700`
 permissions and writes OAuth token files with `0600` permissions. Existing

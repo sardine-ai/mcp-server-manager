@@ -213,7 +213,7 @@ Tools for deepwiki:
 
   Enabled: 3/3 tools  |  Total: 284 tokens
 
-  ↑↓: Navigate  |  SPACE: Toggle  |  A: All  |  N: None  |  X: Discover  |  G: Global tokens  |  ESC: Save
+  ↑↓: Navigate  |  SPACE: Toggle  |  A: All  |  N: None  |  X: Discover  |  L: Logs  |  G: Global tokens  |  ESC: Save
 ```
 
 ### Features
@@ -222,6 +222,7 @@ Tools for deepwiki:
 - See tool descriptions and per-tool token counts
 - Get enabled-tool token usage directly in the footer
 - Global enabled-tool token dashboard across all servers
+- Recent auth, test, and gateway logs for the selected server
 - Enable/disable individual tools
 - Bulk enable/disable
 - Badges for read-only, destructive and idempotent tools (from the server's annotations)
@@ -236,6 +237,7 @@ Tools for deepwiki:
 | `A`       | Enable all tools         |
 | `N`       | Disable all tools        |
 | `X`       | Discover/retest tools    |
+| `L`       | View server logs         |
 | `G`       | Toggle global token view |
 | `ESC`     | Save and return          |
 

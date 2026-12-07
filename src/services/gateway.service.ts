@@ -34,10 +34,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createLogger } from "../shared/logger.js";
+import { recordServerEvent } from "../shared/server-events.js";
 import { VERSION } from "../shared/version.js";
 import type { LocalServer, RemoteServer } from "../types/index.js";
 
 const logger = createLogger("GatewayService");
+
+function recordGatewayEvent(filterId: string, level: "info" | "error", message: string): void {
+  try {
+    recordServerEvent(getConfigService().getPaths().configDir, {
+      serverId: filterId,
+      source: "gateway",
+      level,
+      message,
+    });
+  } catch {}
+}
 
 /** Header `mcpsm bridge` uses to send the client's project folder (URI-encoded). */
 export const PROJECT_DIR_HEADER = "x-mcpsm-project-dir";
@@ -315,6 +327,7 @@ async function connectLocalServer(
     logger.info(
       `Connected to ${server.name}: ${enabledTools.length}/${allTools.length} tools enabled`
     );
+    recordGatewayEvent(server.id, "info", `Connected to ${server.name}`);
 
     return {
       id: server.id,
@@ -326,6 +339,8 @@ async function connectLocalServer(
     };
   } catch (error) {
     logger.error(`Failed to connect to local server ${server.name}:`, error);
+    const message = error instanceof Error ? error.message : "Unknown error";
+    recordGatewayEvent(server.id, "error", `Connection failed: ${message}`);
     // The transport is not published, so nothing else would ever close its child process
     await transport?.close().catch(() => undefined);
     return null;
@@ -392,6 +407,7 @@ async function connectRemoteServer(server: RemoteServer): Promise<ConnectedServe
     logger.info(
       `Connected to ${server.name}: ${enabledTools.length}/${allTools.length} tools enabled`
     );
+    recordGatewayEvent(filterId, "info", `Connected to ${server.name}`);
 
     return {
       id: filterId,
@@ -403,6 +419,8 @@ async function connectRemoteServer(server: RemoteServer): Promise<ConnectedServe
     };
   } catch (error) {
     logger.error(`Failed to connect to remote server ${server.name}:`, error);
+    const message = error instanceof Error ? error.message : "Unknown error";
+    recordGatewayEvent(`remote:${server.id}`, "error", `Connection failed: ${message}`);
     return null;
   }
 }

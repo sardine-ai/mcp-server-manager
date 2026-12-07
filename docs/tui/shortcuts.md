@@ -57,6 +57,7 @@ Available on all screens:
 | `SPACE`   | Toggle tool or group |
 | `A`       | Enable all tools     |
 | `N`       | Disable all tools    |
+| `L`       | View server logs     |
 | `ESC`     | Save and return      |
 
 ---

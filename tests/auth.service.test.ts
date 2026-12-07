@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import { AuthService, resetAuthService } from "../src/services/auth.service.js";
+import { readServerEvents } from "../src/shared/server-events.js";
 import type { PendingAuthorization, RemoteServer, StoredOAuthTokens } from "../src/types/index.js";
 
 const fileMode = (filePath: string): number => fs.statSync(filePath).mode & 0o777;
@@ -147,6 +148,44 @@ describe("AuthService", () => {
       );
     }
   );
+
+  it("records OAuth refresh failures as server events", async () => {
+    const stored = {
+      accessToken: "old",
+      refreshToken: "old-refresh",
+      tokenType: "Bearer",
+    };
+    const server = {
+      id: "notion",
+      name: "Notion",
+      type: "http",
+      url: "https://mcp.test",
+    } satisfies RemoteServer;
+    service.saveTokensForServer(server.id, stored);
+    vi.spyOn(service, "discoverAuthServer").mockResolvedValue({
+      metadata: {
+        issuer: "https://auth.test",
+        authorization_endpoint: "https://auth.test/authorize",
+        token_endpoint: "https://auth.test/token",
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new globalThis.Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })
+      )
+    );
+
+    expect(await service.refreshToken(server, stored)).toBeNull();
+
+    const events = readServerEvents(configDir, "remote:notion");
+    expect(events.at(-1)).toMatchObject({
+      source: "auth",
+      level: "error",
+      message: "OAuth refresh failed: invalid_grant (HTTP 400)",
+    });
+  });
 
   it("does not overwrite an unreadable token file", () => {
     const tokensPath = path.join(configDir, "oauth-tokens.json");

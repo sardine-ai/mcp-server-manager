@@ -23,7 +23,18 @@ vi.mock("../../../src/services/testing.service.js", () => ({
   getTestingService: vi.fn(() => mockTestingService),
 }));
 
+vi.mock("../../../src/shared/server-events.js", () => ({
+  readServerEvents: vi.fn(() => []),
+  formatServerEvent: vi.fn(
+    (event: { timestamp: string; source: string; message: string }) =>
+      `${event.timestamp} [${event.source}] ${event.message}`
+  ),
+}));
+
+import { readServerEvents } from "../../../src/shared/server-events.js";
 import { ToolsScreen } from "../../../src/tui/screens/ToolsScreen.js";
+
+const mockReadServerEvents = vi.mocked(readServerEvents);
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
@@ -95,6 +106,29 @@ describe("ToolsScreen", () => {
       expect(lastFrame()).toContain("tool2");
       expect(lastFrame()).toContain("tool3");
     });
+
+    it("should show server logs when L is pressed", async () => {
+      mockReadServerEvents.mockReturnValue([
+        {
+          timestamp: "2026-12-07T10:00:00.000Z",
+          serverId: "server1",
+          source: "auth",
+          level: "error",
+          message: "OAuth refresh failed: invalid_grant (HTTP 400)",
+        },
+      ]);
+
+      const { stdin, lastFrame } = render(
+        <ToolsScreen onBack={mockOnBack} initialServerId="server1" />
+      );
+
+      stdin.write("l");
+      await waitForStateUpdate();
+
+      expect(mockReadServerEvents).toHaveBeenCalledWith("/tmp/test", "server1", 30);
+      expect(lastFrame()).toContain("Logs: Server One");
+      expect(lastFrame()).toContain("OAuth refresh failed: invalid_grant");
+    });
   });
 
   describe("Navigation", () => {
@@ -123,7 +157,9 @@ describe("ToolsScreen", () => {
         },
       });
 
-      const { stdin, lastFrame } = render(<ToolsScreen onBack={mockOnBack} initialServerId="server1" />);
+      const { stdin, lastFrame } = render(
+        <ToolsScreen onBack={mockOnBack} initialServerId="server1" />
+      );
 
       const initialFrame = lastFrame();
       expect(initialFrame).toContain("→");
@@ -154,7 +190,11 @@ describe("ToolsScreen", () => {
       stdin.write(KEYS.SPACE);
       await waitForStateUpdate();
 
-      expect(mockConfigService.setToolsEnabled).toHaveBeenCalledWith("server1", ["tool1"], !enabled);
+      expect(mockConfigService.setToolsEnabled).toHaveBeenCalledWith(
+        "server1",
+        ["tool1"],
+        !enabled
+      );
       expect(mockDaemonService.refreshTools).toHaveBeenCalledOnce();
     });
 

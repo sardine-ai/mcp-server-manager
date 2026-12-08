@@ -5,8 +5,6 @@ import path from "path";
 import { CodexStrategy } from "../src/services/clients/codex.strategy.js";
 import { OpenCodeStrategy } from "../src/services/clients/opencode.strategy.js";
 
-const CLI = path.resolve("bin/cli.js");
-
 function setPrimaryPath(
   strategy: { paths: { primary: Record<string, string> } },
   configPath: string
@@ -78,8 +76,8 @@ foo = "bar"
     expect(updated).toEqual({
       mcpServers: {
         "mcpsm-dev": {
-          command: process.execPath,
-          args: [CLI, "bridge", "http://localhost:8850/mcp/dev"],
+          command: "mcpsm",
+          args: ["bridge", "http://localhost:8850/mcp/dev"],
         },
       },
     });
@@ -122,7 +120,6 @@ foo = "bar"
     ).toBe(true);
     expect(fs.existsSync(configPath)).toBe(true);
     expect(strategy.readConfig()?.mcpServers?.mcpsm.args).toEqual([
-      CLI,
       "bridge",
       "http://localhost:8850/mcp",
     ]);
@@ -140,7 +137,7 @@ foo = "bar"
     expect(strategy.isInstalled(process.platform)).toBe(true);
     expect(strategy.buildGatewayConfig(8850)).toEqual({
       type: "local",
-      command: [process.execPath, CLI, "bridge", "http://localhost:8850/mcp"],
+      command: ["mcpsm", "bridge", "http://localhost:8850/mcp"],
     });
 
     const config = strategy.addGateway({ mcp: { docs: { url: "https://docs.test" } } }, 8850);
@@ -150,7 +147,7 @@ foo = "bar"
         docs: { url: "https://docs.test" },
         mcpsm: {
           type: "local",
-          command: [process.execPath, CLI, "bridge", "http://localhost:8850/mcp"],
+          command: ["mcpsm", "bridge", "http://localhost:8850/mcp"],
         },
       },
     });

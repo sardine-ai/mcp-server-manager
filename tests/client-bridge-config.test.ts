@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -9,8 +8,7 @@ import { ClaudeCodeStrategy } from "../src/services/clients/claude-code.strategy
 import { CodexStrategy } from "../src/services/clients/codex.strategy.js";
 import { CursorStrategy } from "../src/services/clients/cursor.strategy.js";
 
-const CLI = path.resolve("bin/cli.js");
-const BRIDGE = { command: process.execPath, args: [CLI, "bridge", "http://localhost:8850/mcp"] };
+const BRIDGE = { command: "mcpsm", args: ["bridge", "http://localhost:8850/mcp"] };
 
 describe("client gateway entries", () => {
   let root: string;
@@ -105,18 +103,12 @@ describe("client gateway entries", () => {
 
   it("passes Cursor's workspace folder to the bridge", () => {
     expect(new CursorStrategy().buildGatewayConfig(8850, "dev")).toEqual({
-      command: process.execPath,
-      args: [CLI, "bridge", "http://localhost:8850/mcp/dev", "--cwd", "${workspaceFolder}"],
+      command: "mcpsm",
+      args: ["bridge", "http://localhost:8850/mcp/dev", "--cwd", "${workspaceFolder}"],
     });
   });
 
-  it("runs the CLI with Node directly, so clients without node or mcpsm on PATH can start it", () => {
-    const { command, args } = new CodexStrategy().buildGatewayConfig(8850);
-    const run = spawnSync(command as string, [(args as string[])[0], "--version"], {
-      env: { ...process.env, PATH: "", MCP_MANAGER_CONFIG_DIR: root },
-      encoding: "utf8",
-    });
-    expect(run.stderr).toBe("");
-    expect(run.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+  it("runs the installed mcpsm command without an absolute CLI path", () => {
+    expect(new CodexStrategy().buildGatewayConfig(8850)).toEqual(BRIDGE);
   });
 });

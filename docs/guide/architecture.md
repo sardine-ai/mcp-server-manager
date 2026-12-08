@@ -154,8 +154,8 @@ When you run `mcpsm clients connect <client>`:
    ```json
    {
      "mcpsm": {
-       "command": "/path/to/node",
-       "args": ["/path/to/mcp-server-manager/bin/cli.js", "bridge", "http://localhost:PORT/mcp"]
+       "command": "mcpsm",
+       "args": ["bridge", "http://localhost:PORT/mcp"]
      }
    }
    ```
@@ -215,15 +215,15 @@ The **gateway server** in each client configuration is what connects them:
 ```json
 {
   "mcpsm": {
-    "command": "/path/to/node",
-    "args": ["/path/to/mcp-server-manager/bin/cli.js", "bridge", "http://localhost:PORT/mcp"]
+    "command": "mcpsm",
+    "args": ["bridge", "http://localhost:PORT/mcp"]
   }
 }
 ```
 
 `mcpsm bridge` forwards all MCP messages to the daemon and passes the folder the client started it in. See [Project Folders](#project-folders).
 
-This runs `mcpsm bridge <url>`. mcpsm writes absolute paths to Node and its CLI script, so GUI clients that do not load your shell profile can start it without `node` or `mcpsm` on their `PATH`.
+This runs `mcpsm bridge <url>`. Clients must be able to resolve `mcpsm` from their `PATH` (or the environment configured for that client).
 
 ### Project Folders
 

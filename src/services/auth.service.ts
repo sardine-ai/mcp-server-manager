@@ -417,8 +417,7 @@ export class AuthService {
               metadata.authorization_endpoint &&
               metadata.token_endpoint &&
               parseHttpUrl(metadata.authorization_endpoint) &&
-              parseHttpUrl(metadata.token_endpoint) &&
-              (!metadata.registration_endpoint || parseHttpUrl(metadata.registration_endpoint))
+              parseHttpUrl(metadata.token_endpoint)
             ) {
               log.debug("Found auth server metadata at:", url);
               return metadata;

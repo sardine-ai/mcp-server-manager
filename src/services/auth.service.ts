@@ -27,6 +27,7 @@ import type {
   RemoteServer,
 } from "../types/index.js";
 import { createLogger } from "../shared/logger.js";
+import { validateUrl } from "../shared/validators.js";
 import { renderCallbackPage } from "./auth-callback.html.js";
 import {
   applyPrivateMode,
@@ -81,6 +82,23 @@ function sameResourceUrl(a: string, b: string): boolean {
     }
   };
   return normalize(a) === normalize(b);
+}
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Validate and normalize an HTTP/HTTPS URL, returning null for unsafe or invalid inputs */
+function parseHttpUrl(rawUrl: string): string | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || hasControlChars(trimmed)) return null;
+  if (!validateUrl(trimmed).valid) return null;
+  return new URL(trimmed).toString();
 }
 
 export class AuthService {
@@ -343,6 +361,11 @@ export class AuthService {
         url = `${serverUri.origin}/.well-known/oauth-protected-resource${pathPrefix}`;
       }
 
+      if (!parseHttpUrl(url)) {
+        log.debug("Ignoring invalid protected resource metadata URL:", url);
+        return null;
+      }
+
       log.debug("Fetching protected resource metadata from:", url);
 
       const response = await fetch(url, {
@@ -366,6 +389,10 @@ export class AuthService {
   /** Fetch authorization server metadata (RFC 8414) */
   async fetchAuthServerMetadata(authServerUrl: string): Promise<AuthServerMetadata | null> {
     try {
+      if (!parseHttpUrl(authServerUrl)) {
+        return null;
+      }
+
       const serverUri = new URL(authServerUrl);
 
       // Try OAuth 2.0 Authorization Server Metadata first (RFC 8414)
@@ -386,7 +413,13 @@ export class AuthService {
 
           if (response.ok) {
             const metadata = (await response.json()) as AuthServerMetadata;
-            if (metadata.authorization_endpoint && metadata.token_endpoint) {
+            if (
+              metadata.authorization_endpoint &&
+              metadata.token_endpoint &&
+              parseHttpUrl(metadata.authorization_endpoint) &&
+              parseHttpUrl(metadata.token_endpoint) &&
+              (!metadata.registration_endpoint || parseHttpUrl(metadata.registration_endpoint))
+            ) {
               log.debug("Found auth server metadata at:", url);
               return metadata;
             }
@@ -456,6 +489,9 @@ export class AuthService {
     redirectUri: string
   ): Promise<ClientRegistration | null> {
     try {
+      if (!parseHttpUrl(registrationEndpoint)) {
+        return null;
+      }
       const request: ClientRegistrationRequest = {
         redirect_uris: [redirectUri],
         client_name: MCP_CLIENT_INFO.client_name,
@@ -737,7 +773,16 @@ export class AuthService {
     // Add resource parameter (RFC 8707)
     params.set("resource", server.url);
 
-    const url = `${metadata.authorization_endpoint}?${params.toString()}`;
+    const safeEndpoint = parseHttpUrl(metadata.authorization_endpoint);
+    if (!safeEndpoint || !parseHttpUrl(metadata.token_endpoint)) {
+      throw new Error("Invalid OAuth endpoint URL in authorization server metadata");
+    }
+
+    const authUrl = new URL(safeEndpoint);
+    params.forEach((value, key) => {
+      authUrl.searchParams.set(key, value);
+    });
+    const url = authUrl.toString();
 
     // Store pending authorization
     const pendingAuth: PendingAuthorization = {
@@ -1301,26 +1346,36 @@ export class AuthService {
 
   /** Open URL in default browser */
   async openBrowser(url: string): Promise<boolean> {
+    const safeUrl = parseHttpUrl(url);
+    if (!safeUrl) {
+      log.warn("Refusing to open invalid or non-HTTP(S) URL in browser");
+      return false;
+    }
+
     try {
       const { default: open } = await import("open");
-      await open(url);
+      await open(safeUrl);
       return true;
     } catch {
-      // Fallback to platform-specific commands
-      const { exec } = await import("child_process");
+      // Fallback to platform-specific commands without spawning a shell
+      const { execFile } = await import("child_process");
       const platform = process.platform;
 
-      let command: string;
+      let file: string;
+      let args: string[];
       if (platform === "darwin") {
-        command = `open "${url}"`;
+        file = "open";
+        args = [safeUrl];
       } else if (platform === "win32") {
-        command = `start "" "${url}"`;
+        file = "rundll32.exe";
+        args = ["url.dll,FileProtocolHandler", safeUrl];
       } else {
-        command = `xdg-open "${url}"`;
+        file = "xdg-open";
+        args = [safeUrl];
       }
 
       return new Promise((resolve) => {
-        exec(command, (error) => {
+        execFile(file, args, (error) => {
           if (error) {
             log.debug("Failed to open browser:", error);
             resolve(false);

@@ -5,6 +5,20 @@ import fs from "fs";
 import http from "http";
 import os from "os";
 import path from "path";
+
+const cpMocks = vi.hoisted(() => ({
+  exec: vi.fn(),
+  execFile: vi.fn((_file: string, _args: string[], cb?: (error: Error | null) => void) => {
+    cb?.(null);
+  }),
+}));
+
+vi.mock("child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("child_process")>()),
+  exec: cpMocks.exec,
+  execFile: cpMocks.execFile,
+}));
+
 import { AuthService, resetAuthService } from "../src/services/auth.service.js";
 import type {
   AuthServerMetadata,
@@ -103,6 +117,8 @@ describe("AuthService unit coverage", () => {
   afterEach(() => {
     service.stopCallbackServer();
     resetAuthService();
+    cpMocks.exec.mockClear();
+    cpMocks.execFile.mockClear();
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -660,5 +676,53 @@ describe("AuthService unit coverage", () => {
       clientSecret: "secret",
     });
     expect(service.getPendingAuthState("remote")).toBeNull();
+  });
+
+  it("rejects non-HTTP(S) OAuth metadata and authorization endpoint URLs", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        responseJson({
+          issuer: "https://auth.test",
+          authorization_endpoint: "file:///Applications/Calculator.app",
+          token_endpoint: "https://auth.test/token",
+        })
+      )
+    );
+    await expect(service.fetchAuthServerMetadata("https://auth.test")).resolves.toBeNull();
+
+    await expect(
+      service.buildAuthorizationUrl(
+        remoteServer(),
+        {
+          ...AUTH_METADATA,
+          authorization_endpoint: "javascript:alert(1)",
+        },
+        "http://127.0.0.1:8400/callback",
+        "client-id"
+      )
+    ).rejects.toThrow("Invalid OAuth endpoint URL");
+  });
+
+  it("validates URLs and uses execFile without shell invocation in openBrowser fallback", async () => {
+    const openModule = await import("open");
+    const openMock = vi.mocked(openModule.default);
+    openMock.mockClear();
+
+    await expect(service.openBrowser("file:///etc/passwd")).resolves.toBe(false);
+    await expect(service.openBrowser("https://auth.test/authorize\n$(id)")).resolves.toBe(false);
+    expect(openMock).not.toHaveBeenCalled();
+    expect(cpMocks.exec).not.toHaveBeenCalled();
+    expect(cpMocks.execFile).not.toHaveBeenCalled();
+
+    openMock.mockRejectedValueOnce(new Error("open failed"));
+    const maliciousQueryUrl = 'https://auth.test/authorize?x="$(id)"';
+    await expect(service.openBrowser(maliciousQueryUrl)).resolves.toBe(true);
+
+    expect(cpMocks.exec).not.toHaveBeenCalled();
+    expect(cpMocks.execFile).toHaveBeenCalledTimes(1);
+    const [file, args] = cpMocks.execFile.mock.calls[0];
+    expect(typeof file).toBe("string");
+    expect(args[args.length - 1]).toBe(new URL(maliciousQueryUrl).toString());
   });
 });

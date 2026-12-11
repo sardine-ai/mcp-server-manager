@@ -702,6 +702,18 @@ describe("AuthService unit coverage", () => {
         "client-id"
       )
     ).rejects.toThrow("Invalid OAuth endpoint URL");
+
+    const metadataWithBadReg = {
+      ...AUTH_METADATA,
+      registration_endpoint: "file:///bad-register",
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(responseJson(metadataWithBadReg)));
+    await expect(service.fetchAuthServerMetadata("https://auth.test")).resolves.toEqual(
+      metadataWithBadReg
+    );
+    await expect(
+      service.registerClient("file:///bad-register", "http://127.0.0.1:8400/callback")
+    ).resolves.toBeNull();
   });
 
   it("validates URLs and uses execFile without shell invocation in openBrowser fallback", async () => {

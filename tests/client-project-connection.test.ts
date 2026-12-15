@@ -18,6 +18,7 @@ const projectPaths = {
   zed: ".zed/settings.json",
   antigravity: ".agents/mcp_config.json",
   opencode: "opencode.json",
+  pi: ".pi/mcp.json",
 } satisfies Partial<Record<ClientId, string>>;
 
 describe("Project client connections", () => {

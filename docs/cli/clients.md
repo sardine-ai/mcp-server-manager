@@ -16,6 +16,7 @@ Commands for managing MCP client connections using the gateway pattern.
 | Codex              | `codex`       | macOS, Windows, Linux | No                |
 | Gemini             | `gemini`      | macOS, Windows, Linux | No                |
 | Google Antigravity | `antigravity` | macOS, Windows, Linux | No                |
+| Pi                 | `pi`          | macOS, Windows, Linux | No                |
 
 ---
 
@@ -46,6 +47,7 @@ Project files are created relative to the directory where you run mcpsm. Run fro
 | [Zed](https://github.com/zed-industries/zed/blob/main/crates/settings_content/src/project.rs) | `.zed/settings.json`                                          |
 | [OpenCode](https://opencode.ai/docs/config/)                                                  | `opencode.json` (existing `opencode.jsonc` is also supported) |
 | [Antigravity](https://www.antigravity.google/docs/mcp)                                        | `.agents/mcp_config.json`                                     |
+| [Pi](https://docs.pi.dev/latest/mcp)                                                          | `.pi/mcp.json`                                                |
 
 Claude Desktop and Windsurf remain global only and are excluded from the project list. Clients may require approval or project trust before loading local MCP configuration. Codex requires a trusted project; Claude Code asks to approve project MCP servers.
 
@@ -58,7 +60,7 @@ The scope controls the client gateway entry. MCPSM profiles, servers, and daemon
 MCP Server Manager uses a **gateway pattern** for client connections:
 
 - A single `mcpsm` server is added to each connected client's configuration
-- This server points to `localhost:{port}/mcp` (via `mcpsm bridge`, or a direct URL for Kiro and Zed)
+- This server points to `localhost:{port}/mcp` (via `mcpsm bridge`, or a direct URL for Kiro, Zed, and Pi)
 - All your configured servers are accessible through this single gateway
 - When the port is changed, all connected clients are automatically updated
 

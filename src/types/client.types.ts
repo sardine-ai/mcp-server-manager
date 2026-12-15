@@ -14,7 +14,8 @@ export type ClientId =
   | "gemini"
   | "zed"
   | "antigravity"
-  | "opencode";
+  | "opencode"
+  | "pi";
 
 /** Platform types */
 export type Platform = "darwin" | "win32" | "linux";

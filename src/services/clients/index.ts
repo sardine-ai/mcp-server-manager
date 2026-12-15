@@ -18,6 +18,7 @@ import { GeminiStrategy } from "./gemini.strategy.js";
 import { ZedStrategy } from "./zed.strategy.js";
 import { AntigravityStrategy } from "./antigravity.strategy.js";
 import { OpenCodeStrategy } from "./opencode.strategy.js";
+import { PiStrategy } from "./pi.strategy.js";
 
 /**
  * Strategy factory - creates strategy instances
@@ -34,6 +35,7 @@ const strategyFactories: Record<ClientId, (projectDir?: string) => IClientStrate
   zed: (projectDir) => new ZedStrategy(projectDir),
   antigravity: (projectDir) => new AntigravityStrategy(projectDir),
   opencode: (projectDir) => new OpenCodeStrategy(projectDir),
+  pi: (projectDir) => new PiStrategy(projectDir),
 };
 
 /**

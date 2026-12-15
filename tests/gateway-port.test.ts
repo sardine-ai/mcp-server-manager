@@ -67,6 +67,7 @@ describe("Gateway port changes", () => {
     "zed",
     "antigravity",
     "opencode",
+    "pi",
   ] satisfies ClientId[])(
     "updates existing %s project gateways, including unknown profile IDs",
     async (clientId) => {

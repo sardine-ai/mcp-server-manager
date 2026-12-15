@@ -45,7 +45,7 @@ mcpsm clients disconnect cursor
 When you connect a client:
 
 1. **Single Gateway Server**: A `mcpsm` server entry is added to your client's configuration
-2. **Gateway Connection**: The `mcpsm` entry points to `localhost:{port}/mcp` (via `mcpsm bridge`, or a direct URL for Kiro and Zed)
+2. **Gateway Connection**: The `mcpsm` entry points to `localhost:{port}/mcp` (via `mcpsm bridge`, or a direct URL for Kiro, Zed, and Pi)
 3. **All Servers Available**: All your configured servers become accessible through this gateway
 4. **Existing Servers Preserved**: Any servers you already had configured remain untouched
 
@@ -107,6 +107,7 @@ Some clients support **real-time config loading** - they pick up changes instant
 | Codex              | No        | Requires restart after connection |
 | Gemini             | No        | Requires restart after connection |
 | Google Antigravity | No        | Requires restart after connection |
+| Pi                 | No        | Requires `/reload` in the session |
 
 ### Real-Time Config Paths
 
@@ -196,6 +197,7 @@ Kiro:             ~/.kiro/settings/mcp.json
 VS Code:          ~/Library/Application Support/Code/User/mcp.json
 Zed:              ~/.config/zed/settings.json
 Google Antigravity: ~/.gemini/config/mcp_config.json
+Pi:                ~/.pi/agent/mcp.json
 ```
 
 #### Windows
@@ -208,6 +210,7 @@ Kiro:             %USERPROFILE%\.kiro\settings\mcp.json
 VS Code:          %APPDATA%\Code\User\mcp.json
 Zed:              %APPDATA%\Zed\settings.json
 Google Antigravity: %USERPROFILE%\.gemini\config\mcp_config.json
+Pi:                %USERPROFILE%\.pi\agent\mcp.json
 ```
 
 #### Linux
@@ -220,6 +223,7 @@ Kiro:             ~/.kiro/settings/mcp.json
 VS Code:          ~/.config/Code/User/mcp.json
 Zed:              ~/.config/zed/settings.json
 Google Antigravity: ~/.gemini/config/mcp_config.json
+Pi:                ~/.pi/agent/mcp.json
 ```
 
 ## View Client Status

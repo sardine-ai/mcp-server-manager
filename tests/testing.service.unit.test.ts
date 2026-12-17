@@ -496,7 +496,7 @@ describe("TestingService unit coverage", () => {
 
   it("tests SSE servers through the MCP SDK transport", async () => {
     vi.spyOn(Client.prototype, "connect").mockResolvedValue();
-    vi.spyOn(Client.prototype, "listTools").mockResolvedValue({
+    vi.spyOn(Client.prototype, "request").mockResolvedValue({
       tools: [{ name: "events", inputSchema: { type: "object" } }],
     });
     await expect(service.testRemoteServer(remoteServer({ type: "sse" }))).resolves.toEqual({

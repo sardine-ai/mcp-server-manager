@@ -16,7 +16,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { randomUUID } from "node:crypto";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -30,6 +30,7 @@ import { getEnvironmentService } from "./environment.service.js";
 import { getProfileService } from "./profile.service.js";
 import { getAllowedOrigins } from "./settings.service.js";
 import { createTransportAuthProvider } from "./oauth-transport.provider.js";
+import { createUpstreamClient, listUpstreamTools } from "./upstream-client.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -297,14 +298,13 @@ async function connectLocalServer(
       cwd,
     });
 
-    const client = new Client({ name: "mcpsm-gateway", version: VERSION }, { capabilities: {} });
+    const client = createUpstreamClient({ name: "mcpsm-gateway", version: VERSION });
 
     startupTransports.add(transport);
     await client.connect(transport);
 
     // Get available tools
-    const toolsResult = await client.listTools();
-    const allTools = toolsResult.tools || [];
+    const allTools = await listUpstreamTools(client, server.name);
 
     // Apply tool filtering
     const toolFilters = configService.getToolFilters();
@@ -374,13 +374,12 @@ async function connectRemoteServer(server: RemoteServer): Promise<ConnectedServe
       transport = new StreamableHTTPClientTransport(url, transportOptions);
     }
 
-    const client = new Client({ name: "mcpsm-gateway", version: VERSION }, { capabilities: {} });
+    const client = createUpstreamClient({ name: "mcpsm-gateway", version: VERSION });
 
     await client.connect(transport);
 
     // Get available tools
-    const toolsResult = await client.listTools();
-    const allTools = toolsResult.tools || [];
+    const allTools = await listUpstreamTools(client, server.name);
 
     // Apply tool filtering
     const toolFilters = configService.getToolFilters();
@@ -1220,8 +1219,7 @@ export async function refreshGatewayTools(
     const refreshResults = await Promise.all(
       servers.map(async (server) => {
         try {
-          const toolsResult = await server.client.listTools();
-          const allTools = toolsResult.tools || [];
+          const allTools = await listUpstreamTools(server.client, server.name);
           const disabledTools = new Set(toolFilters[server.id]?.disabledTools || []);
           server.tools = allTools.filter((tool) => !disabledTools.has(tool.name));
           return { id: server.id, success: true };

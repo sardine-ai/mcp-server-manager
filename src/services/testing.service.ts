@@ -2,7 +2,6 @@
  * Testing service - tests MCP servers and discovers tools
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
@@ -24,6 +23,7 @@ import { getConfigService } from "./config.service.js";
 import { getAuthService } from "./auth.service.js";
 import { getEnvironmentService } from "./environment.service.js";
 import { createLogger } from "../shared/logger.js";
+import { createUpstreamClient, listUpstreamTools } from "./upstream-client.js";
 
 const log = createLogger("TestingService");
 
@@ -47,8 +47,11 @@ export class TestingService {
   private authCallback: AuthCallback | null = null;
   private pendingAuthServers: Set<string> = new Set();
 
-  private async discoverTools(createTransport: () => Transport | Promise<Transport>) {
-    const client = new Client({ name: "mcp-tester", version: "1.0.0" }, { capabilities: {} });
+  private async discoverTools(
+    serverName: string,
+    createTransport: () => Transport | Promise<Transport>
+  ) {
+    const client = createUpstreamClient({ name: "mcp-tester", version: "1.0.0" });
     const close = client.close.bind(client);
     let closePromise: Promise<void> | undefined;
     // The SDK starts closing on handshake failure without awaiting it.
@@ -67,7 +70,7 @@ export class TestingService {
       const transport = await createTransport();
       controller.signal.throwIfAborted();
       await client.connect(transport, { signal: controller.signal });
-      return (await client.listTools(undefined, { signal: controller.signal })).tools;
+      return listUpstreamTools(client, serverName, { signal: controller.signal });
     };
 
     try {
@@ -164,7 +167,7 @@ export class TestingService {
         stderr: "ignore",
       });
 
-      const tools = await this.discoverTools(() => transport);
+      const tools = await this.discoverTools(server.name, () => transport);
       this.updateToolFilter(server.id, tools);
       return { success: true, toolCount: tools.length };
     } catch (err) {
@@ -357,7 +360,7 @@ export class TestingService {
 
     let unauthorizedResponse: globalThis.Response | undefined;
     try {
-      const tools = await this.discoverTools(async () => {
+      const tools = await this.discoverTools(server.name, async () => {
         const headers = await this.getAuthHeaders(server);
         return new StreamableHTTPClientTransport(new URL(server.url), {
           requestInit: { headers },
@@ -425,7 +428,7 @@ export class TestingService {
       });
 
       // Create client with timeout
-      const client = new Client({ name: "mcp-tester", version: "1.0.0" }, { capabilities: {} });
+      const client = createUpstreamClient({ name: "mcp-tester", version: "1.0.0" });
 
       // Set up timeout
       const timeoutPromise = new Promise<never>((_, reject) => {
@@ -436,9 +439,7 @@ export class TestingService {
       await Promise.race([client.connect(transport), timeoutPromise]);
 
       // Get tools
-      const toolsResult = await Promise.race([client.listTools(), timeoutPromise]);
-
-      const tools = toolsResult.tools || [];
+      const tools = await Promise.race([listUpstreamTools(client, server.name), timeoutPromise]);
 
       // Close connection
       try {

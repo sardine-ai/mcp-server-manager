@@ -37,12 +37,18 @@ describe("upstream client", () => {
 
     const broken = await client.callTool({ name: "broken", arguments: {} });
     expect(broken.structuredContent).toEqual({ screens: [{ id: "s1" }] });
+    // The schema was dropped, so a result without structuredContent is not an error either
+    const text = await client.callTool({ name: "broken", arguments: { textOnly: true } });
+    expect(text).toEqual({ content: [{ type: "text", text: "Found 3 screens" }] });
 
     expect((await client.callTool({ name: "valid", arguments: {} })).structuredContent).toEqual({
       count: 1,
     });
     await expect(client.callTool({ name: "valid", arguments: { count: "x" } })).rejects.toThrow(
       "does not match the tool's output schema"
+    );
+    await expect(client.callTool({ name: "valid", arguments: { textOnly: true } })).rejects.toThrow(
+      "has an output schema but did not return structured content"
     );
     await client.close();
   });

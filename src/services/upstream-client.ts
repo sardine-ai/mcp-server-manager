@@ -5,13 +5,20 @@
  * cannot be compiled (for example a `$ref` to a `$defs` entry the schema does not contain). One
  * such tool would make the whole server unusable: the gateway skips it and `mcpsm test` fails.
  * Clients created here keep the server: the tool stays listed without its `outputSchema`, so
- * its results are passed through unvalidated and downstream clients do not hit the same error.
+ * its results are passed through unvalidated (with or without `structuredContent`) and downstream
+ * clients do not hit the same error.
  * Tools with valid output schemas are validated as before.
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolResultSchema,
+  type CallToolRequest,
+  type CompatibilityCallToolResultSchema,
+  type ListToolsRequest,
+  type Tool,
+} from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type {
   JsonSchemaType,
@@ -37,13 +44,51 @@ class TolerantSchemaValidator implements jsonSchemaValidator {
   }
 }
 
-const validators = new WeakMap<Client, TolerantSchemaValidator>();
+/**
+ * The SDK caches a validator for every tool that declares an output schema, and `callTool()`
+ * then rejects any successful result without `structuredContent`. For a tool whose schema could
+ * not be compiled that check outlives the schema, so this client skips it for those tools.
+ */
+class UpstreamClient extends Client {
+  /** Tools whose output schema could not be compiled, as of the last `listTools()`, with the reason */
+  readonly unusableOutputSchemas = new Map<string, string>();
+  private readonly schemas: TolerantSchemaValidator;
+  private readonly taskRequired = new Set<string>();
+
+  constructor(info: { name: string; version: string }, schemas = new TolerantSchemaValidator()) {
+    super(info, { capabilities: {}, jsonSchemaValidator: schemas });
+    this.schemas = schemas;
+  }
+
+  override async listTools(params?: ListToolsRequest["params"], options?: RequestOptions) {
+    const result = await super.listTools(params, options);
+    this.unusableOutputSchemas.clear();
+    this.taskRequired.clear();
+    for (const tool of result.tools) {
+      const reason = tool.outputSchema && this.schemas.unusable.get(tool.outputSchema);
+      if (reason) this.unusableOutputSchemas.set(tool.name, reason);
+      if (tool.execution?.taskSupport === "required") this.taskRequired.add(tool.name);
+    }
+    return result;
+  }
+
+  override async callTool(
+    params: CallToolRequest["params"],
+    resultSchema:
+      typeof CallToolResultSchema | typeof CompatibilityCallToolResultSchema = CallToolResultSchema,
+    options?: RequestOptions
+  ) {
+    // Tools that require tasks keep the SDK's guard, which runs before any schema check
+    if (!this.unusableOutputSchemas.has(params.name) || this.taskRequired.has(params.name)) {
+      return super.callTool(params, resultSchema, options);
+    }
+    // The same request as `super.callTool()`, without the output checks of the dropped schema
+    return this.request({ method: "tools/call", params }, resultSchema, options);
+  }
+}
 
 export function createUpstreamClient(info: { name: string; version: string }): Client {
-  const validator = new TolerantSchemaValidator();
-  const client = new Client(info, { capabilities: {}, jsonSchemaValidator: validator });
-  validators.set(client, validator);
-  return client;
+  return new UpstreamClient(info);
 }
 
 /**
@@ -56,11 +101,10 @@ export async function listUpstreamTools(
   options?: RequestOptions
 ): Promise<Tool[]> {
   const { tools = [] } = await client.listTools(undefined, options);
-  const validator = validators.get(client);
-  if (!validator) return tools;
+  if (!(client instanceof UpstreamClient)) return tools;
 
   return tools.map((tool) => {
-    const reason = tool.outputSchema && validator.unusable.get(tool.outputSchema);
+    const reason = client.unusableOutputSchemas.get(tool.name);
     if (!reason) return tool;
     logger.warn(
       `${serverName}: ignoring the output schema of tool "${tool.name}" (${reason}); its results will not be validated`

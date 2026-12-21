@@ -33,6 +33,10 @@ export function createServer() {
   );
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, (request) => {
+    if (request.params.arguments?.textOnly) {
+      // A result without structuredContent, as many servers return
+      return { content: [{ type: "text", text: "Found 3 screens" }] };
+    }
     const structuredContent =
       request.params.name === "broken"
         ? { screens: [{ id: "s1" }] }

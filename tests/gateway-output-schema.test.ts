@@ -66,5 +66,9 @@ describe("gateway with a tool whose output schema cannot be compiled (#79)", () 
 
     const result = await client.callTool({ name: "schemas__broken", arguments: {} });
     expect(result.structuredContent).toEqual({ screens: [{ id: "s1" }] });
+
+    const text = await client.callTool({ name: "schemas__broken", arguments: { textOnly: true } });
+    expect(text.isError).toBeFalsy();
+    expect(text.content).toEqual([{ type: "text", text: "Found 3 screens" }]);
   });
 });

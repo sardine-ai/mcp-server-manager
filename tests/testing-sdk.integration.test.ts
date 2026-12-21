@@ -64,6 +64,18 @@ describe("TestingService with real MCP transports", () => {
     expect(() => process.kill(pid, 0)).toThrow();
   });
 
+  it("tests a server whose tool has an output schema that cannot be compiled (#79)", async () => {
+    const result = await service.testLocalServer({
+      id: "schemas",
+      name: "schemas",
+      command: process.execPath,
+      args: [path.resolve("tests/fixtures/output-schema-server.mjs")],
+    });
+
+    expect(result).toEqual({ success: true, toolCount: 2 });
+    expect(config.getServerToolFilter("schemas")?.allTools).toEqual(["broken", "valid"]);
+  });
+
   it("waits for a child to close after an invalid handshake", async () => {
     const pidFile = path.join(dir, "invalid-pid");
     const script = `
